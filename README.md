@@ -8,8 +8,8 @@
 MCP-Server für **immo-erp** (Alias für eine Immobilienverwaltungs-Software). Er sucht Objekte (Häuser nach Straße),
 Wirtschaftseinheiten, Einheiten, Mietverträge, Mietkonten und Kontakte und liest Dokumente aus dem Archiv (Text und
 Seitenbilder). **Standardmäßig liest er nur.** Schreiben ist aus und muss ausdrücklich freigeschaltet werden (siehe
-[Schreiben](#schreiben-optional)). Dann kann er Kontakte anlegen, Aktivitäten an Mietverträgen anlegen
-(Zählernummern, wichtige Informationen, Notizen, Aufgaben, Termine), Dateien in die Mieterakte hochladen und
+[Schreiben](#schreiben-optional)). Dann kann er Kontakte anlegen, Aktivitäten an Mietverträgen, Einheiten,
+Häusern (Objekten) und Wirtschaftseinheiten anlegen (Zählernummern, wichtige Informationen, Notizen, Aufgaben, Termine), Dateien in die Mieterakte hochladen und
 Fehleinträge löschen. Der Login läuft über den Keycloak des Herstellers mit Passwort und TOTP-Code und hält die
 Sitzung danach selbst so lange wie möglich am Leben.
 
@@ -228,9 +228,10 @@ gebraucht.
 | `wodis_list_mandanten` | Mandanten |
 | `wodis_check_kontakt_dubletten` | Dubletten-Prüfung wie vor dem Anlegen (nur lesend) |
 | `wodis_create_kontakt` | **Schreibend**, nur mit Freigabe: Kontakt (natürliche Person) anlegen |
-| `wodis_list_aktivitaetstypen` | Aktivitätsarten eines Mietvertrags mit Systemtyp, Merkmalen (Pflicht, Auswahlwerte, Vorbelegung) und Zusatzfeldern |
+| `wodis_list_aktivitaetstypen` | Aktivitätsarten an Mietvertrag, Einheit, Objekt oder Wirtschaftseinheit mit Systemtyp, Merkmalen (Pflicht, Auswahlwerte, Vorbelegung, Mehrfachauswahl), vorbelegtem Titel und Zusatzfeldern |
+| `wodis_list_aktivitaeten` | Vorhandene Aktivitäten und wichtige Informationen eines Trägers mit Text, Beschreibung und Merkmalen (z. B. hinterlegte Zählernummern) |
 | `wodis_list_archive` | Akten (Mieterakte, Technikakte …) mit ihren Archiven für Uploads |
-| `wodis_create_aktivitaet` | **Schreibend**, nur mit Freigabe: Aktivität an einem Mietvertrag anlegen (Notiz/Zählernummer, Aufgabe, Termin …) |
+| `wodis_create_aktivitaet` | **Schreibend**, nur mit Freigabe: Aktivität an Mietvertrag, Einheit, Objekt oder Wirtschaftseinheit anlegen (Notiz/Zählernummer, Hauptzähler, Aufgabe, Termin …) |
 | `wodis_delete_aktivitaet` | **Schreibend**, nur mit Freigabe: eine Aktivität per ID löschen (ohne `confirm` nur Vorschau) |
 | `wodis_archiv_upload` | **Schreibend**, nur mit Freigabe: Datei in die Akte eines Mietvertrags hochladen |
 | `wodis_list_dokumente` | Archivdokumente eines Mietvertrags je Akte (Nummer, Bezeichnung, Archiv, Erfassungsdatum, ID) |
@@ -295,7 +296,13 @@ Server bewusst nicht.
 
 ### `wodis_create_aktivitaet` / `wodis_delete_aktivitaet`
 
-Aktivitäten an einem Mietvertrag, aufgezeichnet für alle drei Systemtypen der 13 Aktivitätsarten:
+Aktivitäten hängen an genau einem Träger: `mietvertragId`, `einheitId`, `objektId` (Haus) oder
+`wirtschaftseinheitId`. Aufgezeichnet wurden alle drei Systemtypen am Mietvertrag sowie eine wichtige Information und
+eine Aufgabe am Objekt. Die Endpunkte sind auf allen Ebenen gleich, nur `stammdatenbereich` und `stammdatumId`
+wechseln (`MIBU_Mietvertrag`, `…_TEBE_Verwaltungseinheit`, `…_TEBE_Objekt`, `…_TEBE_Wirtschaftseinheit`).
+Mietvertrag und Einheit haben die Mieter-Zählerarten, Objekt und WE die Art „Zählernummern Hauptzähler
+Wasser/Strom/Gas WIE“ (Zählertyp mit Mehrfachauswahl: Allgemeinstrom, Hauptwasserzähler kalt/warm, Gaszähler
+Zentralheizung, Gartenwasser). Die 13 Arten am Mietvertrag:
 
 | Systemtyp | Arten (Beispiele) | Zusatzfelder |
 |---|---|---|
@@ -311,7 +318,11 @@ werden vor dem ersten Schreibzugriff geprüft. Die Anfragen sind gegen die Aufze
 Feld überein. Löschen: `DELETE /kommunikation/private/kommunikationselemente/{id}`. Ohne `confirm: true` zeigt
 `wodis_delete_aktivitaet` nur an, was gelöscht würde.
 
-* **Wichtige Informationen:** Notizen mit `alsWichtigAnzeigen: true` stehen am Mietvertrag unter „Wichtige
+* **Lesen:** `wodis_list_aktivitaeten` liest die Reiter „Wichtige Informationen“ und „Aktuell“
+  (`GET /kommunikation/private/kommunikationselemente?traegerId&stammdatenbereich&prioritaetIntern=Wichtig|Aktuell`)
+  und je Eintrag die Details (`GET …/elemente-{notiz|aufgabe|termin}/{id}`). Ohne `prioritaetIntern` liefert der
+  Endpunkt auch Archivdokumente, deshalb fragt das Tool beide Reiter getrennt ab.
+* **Wichtige Informationen:** Notizen mit `alsWichtigAnzeigen: true` stehen am Träger unter „Wichtige
   Informationen“, sonst unter „Aktuell“. Der Standard kommt aus der Art: Die Zählernummer-Arten stehen dort, eine
   normale Notiz nicht. `wodis_list_aktivitaetstypen` zeigt den Standard je Art.
 * **Zählernummern:** Die Nummer kommt in `text`, der Titel in `bezeichnung` (z. B. „Gaszählernummer Mieter“). Ohne

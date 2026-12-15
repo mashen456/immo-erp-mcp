@@ -16,12 +16,17 @@ import {
 import { readSkill, skillAbschnitt } from './hilfe.js';
 import { checkForUpdates, commit, repoRoot, selfUpdate, version } from './update.js';
 import {
+  aktivitaetDetails,
   createAktivitaet,
   deleteAktivitaet,
   describeTemplate,
   getAktivitaet,
   getAktivitaetTemplate,
+  listAktivitaeten,
   listAktivitaetstypen,
+  resolveTraeger,
+  TRAEGER_LABEL,
+  type Prioritaet,
 } from './wodis/aktivitaeten.js';
 import { getDokumentInhalt } from './wodis/archiv-inhalt.js';
 import { archivUpload, darfLoeschen, deleteDokument, getDokument, listAktenMitArchiven, listDokumente } from './wodis/archiv.js';
@@ -86,6 +91,14 @@ const q = (a: { top?: number; skip?: number; orderby?: string }, filter?: string
 });
 
 const READ = { readOnlyHint: true, openWorldHint: true } as const;
+
+/** Carrier ("Träger") of activities: exactly one of these ids. */
+const traegerParams = {
+  mietvertragId: z.string().optional().describe('Mietvertrag-ID (GUID) – Aktivität am Mietvertrag/Mieter'),
+  einheitId: z.string().optional().describe('Einheit-ID (Verwaltungseinheit, z. B. Wohnung) aus wodis_get_objekt/wodis_get_einheit'),
+  objektId: z.string().optional().describe('Objekt-ID (Gebäude/Haus) aus wodis_search_objekte'),
+  wirtschaftseinheitId: z.string().optional().describe('Wirtschaftseinheit-ID (WE) aus wodis_get_objekt/wodis_search_wirtschaftseinheiten'),
+};
 
 export function registerTools(server: McpServer, tm: TokenManager, loginPage: LoginPage): void {
   const client = new WodisYuneoClient({
@@ -632,17 +645,61 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
   server.registerTool(
     'wodis_list_aktivitaetstypen',
     {
-      title: 'Wodis: Aktivitätsarten eines Mietvertrags',
+      title: 'Wodis: Aktivitätsarten (Mietvertrag, Einheit, Objekt, WE)',
       description:
-        'Alle Aktivitätsarten, die an einem Mietvertrag angelegt werden können (z. B. Notiz, Gas-/Strom-/Wasserzählernummer, Aufgabe, ' +
-        'Beschwerde, Kündigung, Termin) mit Systemtyp, Pflicht-Merkmalen, erlaubten Werten und Zusatzfeldern. Nur lesend.',
-      inputSchema: { mietvertragId: z.string().describe('Mietvertrag-ID (GUID)') },
+        'Alle Aktivitätsarten, die an einem Mietvertrag, einer Einheit, einem Objekt (Haus) oder einer Wirtschaftseinheit angelegt werden können ' +
+        '(z. B. Notiz, Zählernummern Mieter bzw. Hauptzähler/Allgemeinstrom am Haus, Aufgabe, Beschwerde, Kündigung, Termin) mit Systemtyp, ' +
+        'Pflicht-Merkmalen, erlaubten Werten, Vorbelegung, Zusatzfeldern und ob sie unter "Wichtige Informationen" erscheinen. ' +
+        'Die Arten unterscheiden sich je Ebene. Genau eine ID angeben. Nur lesend.',
+      inputSchema: traegerParams,
       annotations: READ,
     },
-    async ({ mietvertragId }) =>
+    async (a) =>
       run(async () => {
-        const types = await listAktivitaetstypen(client, mietvertragId);
-        return Promise.all(types.map(async (t) => describeTemplate(t, await getAktivitaetTemplate(client, t, mietvertragId))));
+        const t = resolveTraeger(a);
+        const types = await listAktivitaetstypen(client, t);
+        return Promise.all(types.map(async (x) => describeTemplate(x, await getAktivitaetTemplate(client, x, t))));
+      }),
+  );
+
+  server.registerTool(
+    'wodis_list_aktivitaeten',
+    {
+      title: 'Wodis: Aktivitäten / wichtige Informationen lesen',
+      description:
+        'Vorhandene Aktivitäten an einem Mietvertrag, einer Einheit, einem Objekt (Haus) oder einer Wirtschaftseinheit, wie die Reiter ' +
+        '"Wichtige Informationen" und "Aktuell" der Oberfläche. Mit details=true (Standard) samt Text, Beschreibung und Merkmalen, ' +
+        'z. B. um hinterlegte Zählernummern zu finden. Genau eine ID angeben. Nur lesend.',
+      inputSchema: {
+        ...traegerParams,
+        bereich: z.enum(['wichtig', 'aktuell', 'alle']).optional().describe('"wichtig" = Wichtige Informationen, "aktuell" = Aktuell, Standard "alle"'),
+        details: z.boolean().optional().describe('Text, Beschreibung und Merkmale je Eintrag laden (Standard true)'),
+        max: z.number().int().min(1).max(100).optional().describe('Höchstens so viele Einträge je Bereich (Standard 30)'),
+      },
+      annotations: READ,
+    },
+    async (a) =>
+      run(async () => {
+        const t = resolveTraeger(a);
+        const bereiche: Prioritaet[] = a.bereich === 'wichtig' ? ['Wichtig'] : a.bereich === 'aktuell' ? ['Aktuell'] : ['Wichtig', 'Aktuell'];
+        const out: Record<string, unknown> = { traeger: TRAEGER_LABEL[t.art] };
+        for (const b of bereiche) {
+          const items = await listAktivitaeten(client, t, b, a.max ?? 30);
+          out[b === 'Wichtig' ? 'wichtigeInformationen' : 'aktuell'] =
+            a.details === false
+              ? items.map((i) => ({ id: i.id, nummer: i.nummer, bezeichnung: i.bezeichnung, art: i.typ, systemtyp: i.kommunikationselementTyp, datum: i.datum }))
+              : await Promise.all(
+                  items.map(async (i) => {
+                    try {
+                      const g = await getAktivitaet(client, i.id);
+                      return aktivitaetDetails(g.systemtyp, g.data);
+                    } catch {
+                      return { id: i.id, nummer: i.nummer, bezeichnung: i.bezeichnung, art: i.typ, systemtyp: i.kommunikationselementTyp, datum: i.datum };
+                    }
+                  }),
+                );
+        }
+        return out;
       }),
   );
 
@@ -729,14 +786,16 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
       {
         title: 'Wodis: Aktivität anlegen (schreibend)',
         description:
-          'Legt eine Aktivität an einem Mietvertrag an – SCHREIBT in die Datenbank. Nur auf ausdrückliche Bitte und nach Bestätigung der Angaben. ' +
-          'Art und Merkmale vorher mit wodis_list_aktivitaetstypen prüfen. Beispiele: Zählernummer → Art "GaszählerNummer", text = Zählernummer; ' +
+          'Legt eine Aktivität an einem Mietvertrag, einer Einheit, einem Objekt (Haus) oder einer Wirtschaftseinheit an (genau eine ID) – ' +
+          'SCHREIBT in die Datenbank. Nur auf ausdrückliche Bitte und nach Bestätigung der Angaben. Art und Merkmale vorher mit ' +
+          'wodis_list_aktivitaetstypen für dieselbe Ebene prüfen (Anleitung: wodis_hilfe). Beispiele: Zählernummer Mieter → Art "GaszählerNummer", ' +
+          'text = Zählernummer; Hauptzähler/Allgemeinstrom am Haus → objektId, Art "Zählernummern Hauptzähler Wasser/Strom/Gas WIE"; ' +
           'Aufgabe → beginn/faellig (YYYY-MM-DD); Termin → start/ende (YYYY-MM-DDTHH:mm), ort. Verweise, Bearbeiter und vorbelegte Merkmale ' +
           'kommen aus der Vorlage der Art, wie in der Oberfläche.',
         inputSchema: {
-          mietvertragId: z.string(),
+          ...traegerParams,
           aktivitaetstyp: z.string().describe('Name (z. B. "StromzählerNummer", "Aufgabe", "Termin") oder ID der Aktivitätsart'),
-          bezeichnung: z.string().min(1).describe('Titel der Aktivität'),
+          bezeichnung: z.string().min(1).optional().describe('Titel der Aktivität (Standard: vorbelegter Titel der Art, falls vorhanden)'),
           text: z.string().min(1).describe('Notiztext (z. B. die Zählernummer)'),
           beschreibung: z.string().optional().describe('Nur bei Arten mit beschreibungMoeglich=true'),
           merkmale: z.record(z.string(), z.string()).optional().describe('Merkmal-Name → Wert, z. B. {"Aufgabenstatus": "In Bearbeitung"}'),
@@ -757,7 +816,8 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
         run(async () => {
           const blocked = await writeBlocked();
           if (blocked) return blocked;
-          const r = await createAktivitaet(client, a);
+          const { mietvertragId, einheitId, objektId, wirtschaftseinheitId, ...rest } = a;
+          const r = await createAktivitaet(client, { ...rest, traeger: resolveTraeger({ mietvertragId, einheitId, objektId, wirtschaftseinheitId }) });
           return { angelegt: true, ...r, hinweis: 'Löschen bei Bedarf mit wodis_delete_aktivitaet(id).' };
         }),
     );

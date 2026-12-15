@@ -1,7 +1,11 @@
 /**
- * Activities (Aktivitäten / Kommunikationselemente) on a Mietvertrag – rebuilt from captured UI traffic
- * (captures/aktivitaeten/, 2026-12-15):
+ * Activities (Aktivitäten / Kommunikationselemente) on a Mietvertrag, Einheit (Verwaltungseinheit), Objekt or
+ * Wirtschaftseinheit – rebuilt from captured UI traffic (captures/aktivitaeten/, 2026-12-15; Mietvertrag and
+ * Objekt captured, same endpoints, only stammdatenbereich/traegerId differ):
  *
+ *   GET  /kommunikation/private/kommunikationselemente?traegerId&stammdatenbereich&prioritaetIntern=Wichtig|Aktuell&$top&$skip
+ *        (without prioritaetIntern the list also contains archive documents)
+ *   GET  /kommunikation/private/elemente-{notiz|aufgabe|termin}/{id}
  *   GET  /kommunikation/private/kommunikationselemente/compact-aktivitaetstypen?stammdatenbereich&traegerId&pageNumber&compactType
  *   GET  /kommunikation/private/elemente-{systemtyp}-template/{aktivitaetstypId}?stammdatenbereich&traegerId
  *   POST /office/private/formatiertetexte {text: "<p>…</p>"}            -> id   (Notiz text, optional Beschreibung)
@@ -14,7 +18,40 @@
  */
 import type { WodisYuneoClient } from './client.js';
 
-export const STAMMDATENBEREICH_MIETVERTRAG = 'MIBU_Mietvertrag';
+/** Stammdatenbereiche of the carriers ("Träger") an activity can hang on (names from the UI bundle / captures). */
+export const STAMMDATENBEREICHE = {
+  mietvertrag: 'MIBU_Mietvertrag',
+  einheit: 'EIBU_IMAK_INST_MIBU_MOBA_REGI_TEBE_Verwaltungseinheit',
+  objekt: 'EIBU_IMAK_INST_MIBU_MOBA_REGI_TEBE_Objekt',
+  wirtschaftseinheit: 'EIBU_IMAK_INST_MIBU_MOBA_REGI_TEBE_Wirtschaftseinheit',
+} as const;
+export const STAMMDATENBEREICH_MIETVERTRAG = STAMMDATENBEREICHE.mietvertrag;
+
+export type TraegerArt = keyof typeof STAMMDATENBEREICHE;
+export interface Traeger {
+  art: TraegerArt;
+  id: string;
+}
+/** Exactly one of the carrier ids (tool parameters) -> Traeger. */
+export function resolveTraeger(a: { mietvertragId?: string; einheitId?: string; objektId?: string; wirtschaftseinheitId?: string }): Traeger {
+  const given = (
+    [
+      ['mietvertrag', a.mietvertragId],
+      ['einheit', a.einheitId],
+      ['objekt', a.objektId],
+      ['wirtschaftseinheit', a.wirtschaftseinheitId],
+    ] as const
+  ).filter(([, id]) => id?.trim());
+  if (given.length !== 1) throw new Error('Genau eine ID angeben: mietvertragId, einheitId, objektId oder wirtschaftseinheitId.');
+  return { art: given[0][0], id: given[0][1]!.trim() };
+}
+
+export const TRAEGER_LABEL: Record<TraegerArt, string> = {
+  mietvertrag: 'Mietvertrag',
+  einheit: 'Einheit',
+  objekt: 'Objekt',
+  wirtschaftseinheit: 'Wirtschaftseinheit',
+};
 
 export interface AktivitaetstypCompact {
   id: string;
@@ -47,6 +84,8 @@ export interface AktivitaetTemplate {
   bearbeitungDurchBenutzer?: { benutzerId: string }[];
   bearbeitungDurchGruppen?: { gruppeId?: string }[];
   wirdBeschreibungUnterstuetzt?: boolean;
+  /** Pre-filled title of the type (e.g. "Zählernummern Hauptzähler Wasser/Strom/Gas"); used when no bezeichnung is given. */
+  bezeichnung?: string | null;
   /** Pre-filled description (HTML) of the type, e.g. the meter-exchange hint of the Zähler types. The UI copies it. */
   beschreibung?: { text?: string | null } | null;
   alsWichtigAnzeigen?: boolean;
@@ -56,10 +95,11 @@ export interface AktivitaetTemplate {
 }
 
 export interface CreateAktivitaetInput {
-  mietvertragId: string;
+  traeger: Traeger;
   /** type id or exact name (Bezeichnung, case/space-insensitive) */
   aktivitaetstyp: string;
-  bezeichnung: string;
+  /** title; default: the template's pre-filled title */
+  bezeichnung?: string;
   /** plain text, becomes the note text (formatierteNotizen) */
   text?: string;
   /** plain text description; only for types that support it (Notiz types) */
@@ -78,12 +118,12 @@ export interface CreateAktivitaetInput {
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
-export async function listAktivitaetstypen(c: WodisYuneoClient, mietvertragId: string): Promise<AktivitaetstypCompact[]> {
+export async function listAktivitaetstypen(c: WodisYuneoClient, t: Traeger): Promise<AktivitaetstypCompact[]> {
   const out: AktivitaetstypCompact[] = [];
   for (let p = 1; p <= 20; p++) {
     const r = await c.get<{ page: { items: AktivitaetstypCompact[]; size?: number } }>(
       '/kommunikation/private/kommunikationselemente/compact-aktivitaetstypen',
-      { stammdatenbereich: STAMMDATENBEREICH_MIETVERTRAG, traegerId: mietvertragId, pageNumber: p, compactType: 'CreateAktivitaetstypMitGruppierung' },
+      { stammdatenbereich: STAMMDATENBEREICHE[t.art], traegerId: t.id, pageNumber: p, compactType: 'CreateAktivitaetstypMitGruppierung' },
     );
     const items = r?.page?.items ?? [];
     out.push(...items);
@@ -92,10 +132,10 @@ export async function listAktivitaetstypen(c: WodisYuneoClient, mietvertragId: s
   return out;
 }
 
-export function getAktivitaetTemplate(c: WodisYuneoClient, typ: AktivitaetstypCompact, mietvertragId: string): Promise<AktivitaetTemplate> {
+export function getAktivitaetTemplate(c: WodisYuneoClient, typ: AktivitaetstypCompact, t: Traeger): Promise<AktivitaetTemplate> {
   return c.get(`/kommunikation/private/elemente-${typ.systemtyp.toLowerCase()}-template/${encodeURIComponent(typ.id)}`, {
-    stammdatenbereich: STAMMDATENBEREICH_MIETVERTRAG,
-    traegerId: mietvertragId,
+    stammdatenbereich: STAMMDATENBEREICHE[t.art],
+    traegerId: t.id,
   });
 }
 
@@ -107,6 +147,7 @@ export function describeTemplate(typ: AktivitaetstypCompact, tpl: AktivitaetTemp
     systemtyp: typ.systemtyp,
     felder:
       typ.systemtyp === 'Termin' ? ['start', 'ende', 'ort'] : typ.systemtyp === 'Aufgabe' ? ['beginn', 'faellig'] : [],
+    bezeichnungVorlage: tpl.bezeichnung?.trim() || undefined,
     beschreibungMoeglich: !!tpl.wirdBeschreibungUnterstuetzt,
     beschreibungVorlage: tpl.wirdBeschreibungUnterstuetzt ? htmlToText(tpl.beschreibung?.text) : undefined,
     alsWichtigAnzeigen: typ.systemtyp === 'Notiz' ? !!tpl.alsWichtigAnzeigen : undefined,
@@ -222,17 +263,20 @@ export function buildAktivitaetBody(
   input: CreateAktivitaetInput,
   textIds: { notiz?: string; beschreibung?: string },
 ): Record<string, unknown> {
+  const bezeichnung = input.bezeichnung?.trim() || tpl.bezeichnung?.trim();
+  if (!bezeichnung) throw new Error(`Die Art "${typ.bezeichnung.trim()}" hat keinen vorbelegten Titel – bitte "bezeichnung" angeben.`);
+  const bereich = STAMMDATENBEREICHE[input.traeger.art];
   const body: Record<string, unknown> = {
-    bezeichnung: input.bezeichnung,
+    bezeichnung,
     aktivitaetstypId: typ.id,
-    stammdatumId: input.mietvertragId,
-    stammdatenbereich: STAMMDATENBEREICH_MIETVERTRAG,
+    stammdatumId: input.traeger.id,
+    stammdatenbereich: bereich,
     aktivitaetsmerkmale: buildMerkmale(tpl, input.merkmale),
     verknuepfteAktivitaeten: [],
     verknuepfteDokumente: [],
     verknuepfteArbeitsauftraegeIds: [],
     verknuepfteExterneVerweise: [],
-    verweise: (tpl.verweise ?? [{ stammdatenbereich: STAMMDATENBEREICH_MIETVERTRAG, verweisId: input.mietvertragId, verweisTyp: 'Hauptverweis' }]).map(
+    verweise: (tpl.verweise ?? [{ stammdatenbereich: bereich, verweisId: input.traeger.id, verweisTyp: 'Hauptverweis' }]).map(
       (v) => ({ stammdatenbereich: v.stammdatenbereich, verweisId: v.verweisId, verweisTyp: v.verweisTyp }),
     ),
     formatierteNotizen: textIds.notiz ? [{ formatierterTextId: textIds.notiz }] : [],
@@ -259,9 +303,9 @@ export function buildAktivitaetBody(
 
 /** Full create flow: template -> text(s) -> POST elemente-{systemtyp}. Returns the new id. */
 export async function createAktivitaet(c: WodisYuneoClient, input: CreateAktivitaetInput) {
-  const types = await listAktivitaetstypen(c, input.mietvertragId);
+  const types = await listAktivitaetstypen(c, input.traeger);
   const typ = resolveTyp(types, input.aktivitaetstyp);
-  const tpl = await getAktivitaetTemplate(c, typ, input.mietvertragId);
+  const tpl = await getAktivitaetTemplate(c, typ, input.traeger);
   if (input.beschreibung && !tpl.wirdBeschreibungUnterstuetzt) {
     throw new Error(`Die Art "${typ.bezeichnung.trim()}" hat keine Beschreibung – bitte "text" verwenden.`);
   }
@@ -280,7 +324,7 @@ export async function createAktivitaet(c: WodisYuneoClient, input: CreateAktivit
   const body = buildAktivitaetBody(typ, tpl, input, textIds);
   const r = await c.postCreate<string>(`/kommunikation/private/elemente-${typ.systemtyp.toLowerCase()}`, body);
   if (!r.data) throw new Error(`Anlegen meldet ${r.status}, aber keine ID.`);
-  return { id: r.data, typ: typ.bezeichnung.trim(), systemtyp: typ.systemtyp };
+  return { id: r.data, typ: typ.bezeichnung.trim(), systemtyp: typ.systemtyp, traeger: TRAEGER_LABEL[input.traeger.art], bezeichnung: body.bezeichnung };
 }
 
 /** Reads an activity (tries the captured element endpoints) – used to show what would be deleted. */
@@ -297,4 +341,80 @@ export async function getAktivitaet(c: WodisYuneoClient, id: string): Promise<{ 
 
 export function deleteAktivitaet(c: WodisYuneoClient, id: string): Promise<number> {
   return c.deleteResource(`/kommunikation/private/kommunikationselemente/${encodeURIComponent(id)}`);
+}
+
+// ---- read existing activities -------------------------------------------------------------------
+
+export interface AktivitaetListItem {
+  id: string;
+  nummer?: number;
+  bezeichnung?: string;
+  /** activity type name, e.g. "GaszählerNummer" */
+  typ?: string;
+  /** Notiz | Aufgabe | Termin | … */
+  kommunikationselementTyp?: string;
+  datum?: string;
+  statusIntern?: unknown;
+}
+
+export type Prioritaet = 'Wichtig' | 'Aktuell';
+
+/** Activities of a carrier as in the UI tabs "Wichtige Informationen" (Wichtig) and "Aktuell". $skip paging. */
+export async function listAktivitaeten(c: WodisYuneoClient, t: Traeger, prioritaet: Prioritaet, max = 50): Promise<AktivitaetListItem[]> {
+  const out: AktivitaetListItem[] = [];
+  const top = Math.min(max, 50);
+  for (let skip = 0; out.length < max; skip += top) {
+    const r = await c.get<{ page: { items: AktivitaetListItem[] } }>('/kommunikation/private/kommunikationselemente', {
+      traegerId: t.id,
+      stammdatenbereich: STAMMDATENBEREICHE[t.art],
+      prioritaetIntern: prioritaet,
+      $top: top,
+      ...(skip ? { $skip: skip } : {}),
+    });
+    const items = r?.page?.items ?? [];
+    out.push(...items);
+    if (items.length < top) break;
+  }
+  return out.slice(0, max);
+}
+
+interface TextBlock {
+  text?: string | null;
+  erfassungsdatum?: string;
+  erfasser?: { bezeichnung?: string };
+}
+
+/** Readable summary of an element from GET elemente-{systemtyp}/{id}: texts as plain text, Merkmale as names/values. */
+export function aktivitaetDetails(systemtyp: string, d: Record<string, unknown>) {
+  const notizen = (d.notizen as TextBlock[] | undefined) ?? [];
+  const beschreibung = d.beschreibung as TextBlock | null | undefined;
+  const merkmale = ((d.merkmalsauspraegungen as MerkmalTemplate[] | undefined) ?? [])
+    .map((m) => {
+      const werte = m.werteIds?.length
+        ? (m.erlaubteAuspraegungen ?? []).filter((a) => m.werteIds!.includes(a.wertId)).map((a) => a.wert.trim())
+        : m.wert !== null && m.wert !== undefined && m.wert !== ''
+          ? [m.wert]
+          : [];
+      return [m.merkmalBezeichnung.trim(), werte.join(', ')] as const;
+    })
+    .filter(([, v]) => v);
+  const typ = d.aktivitaetstyp as { bezeichnung?: string } | undefined;
+  return {
+    id: d.id,
+    nummer: d.nummer,
+    systemtyp: systemtyp.charAt(0).toUpperCase() + systemtyp.slice(1),
+    art: typ?.bezeichnung?.trim(),
+    bezeichnung: d.bezeichnung,
+    wichtig: d.alsWichtigAnzeigen,
+    erfasst: d.erfasst,
+    erfasstVon: notizen[0]?.erfasser?.bezeichnung ?? beschreibung?.erfasser?.bezeichnung,
+    text: notizen.map((n) => htmlToText(n.text)).filter(Boolean).join('\n\n') || undefined,
+    beschreibung: htmlToText(beschreibung?.text),
+    merkmale: merkmale.length ? Object.fromEntries(merkmale) : undefined,
+    beginn: d.beginn,
+    faellig: d.faellig,
+    start: d.start,
+    ende: d.ende,
+    ort: d.ort,
+  };
 }

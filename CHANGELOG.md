@@ -3,6 +3,21 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.9.0
+
+* Aktivitäten auf allen Ebenen: `wodis_create_aktivitaet` und `wodis_list_aktivitaetstypen` nehmen genau eine von
+  `mietvertragId`, `einheitId`, `objektId` (Haus) oder `wirtschaftseinheitId`. Aufgezeichnet am Objekt: gleiche
+  Endpunkte, nur Träger und Stammdatenbereich wechseln. Die Anfragen stimmen Feld für Feld mit der Aufzeichnung
+  überein (wichtige Information mit Mehrfach-Merkmal, Aufgabe mit Nebenverweis auf die WE). Die Typlisten aller vier
+  Ebenen sind live geprüft. Objekt und WE haben die Art „Zählernummern Hauptzähler Wasser/Strom/Gas WIE“
+  (Allgemeinstrom, Hauptwasserzähler, Gaszähler Zentralheizung, Gartenwasser).
+* Neu (lesend): `wodis_list_aktivitaeten` liest „Wichtige Informationen“ und „Aktuell“ eines Trägers, auf Wunsch mit
+  Text, Beschreibung und Merkmalen, z. B. hinterlegte Zählernummern.
+* `bezeichnung` ist optional, wenn die Art einen Titel vorbelegt (alle Zählerarten). Die Typliste zeigt ihn als
+  `bezeichnungVorlage`.
+* Anleitung (`wodis_hilfe` / Skill): Ebenen, Zuordnung von Haus- und Mieterzählern, Rezept „Hauptzähler /
+  Allgemeinstrom am Haus“, Lesen vorhandener Einträge.
+
 ## 0.8.0
 
 * Neu: Anleitung für Agenten als Skill in `skills/immo-erp/SKILL.md`. Sie enthält Regeln, Anmeldung, den Weg zum

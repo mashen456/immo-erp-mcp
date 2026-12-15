@@ -2,9 +2,11 @@
 name: immo-erp
 description: >-
   Arbeiten mit der Immobilienverwaltung "immo-erp" über den MCP-Server immo-erp-mcp (Tools mit Präfix wodis_).
-  Lesen: Objekte, Einheiten, Mietverträge, Mieter/Kontakte, Mietkonto, Archivdokumente (Text und Seitenbilder).
-  Schreiben (nur mit Freigabe): Zählernummern (Gas, Strom, Kalt-/Warmwasser), wichtige Informationen, Notizen,
-  Aufgaben, Beschwerden, Kündigungen, Termine an Mietverträgen anlegen; Dokumente in die Mieterakte hochladen;
+  Lesen: Objekte, Einheiten, Mietverträge, Mieter/Kontakte, Mietkonto, Archivdokumente (Text und Seitenbilder),
+  vorhandene Aktivitäten und wichtige Informationen (z. B. hinterlegte Zählernummern).
+  Schreiben (nur mit Freigabe): Zählernummern (Mieter: Gas, Strom, Kalt-/Warmwasser; Haus: Hauptzähler,
+  Allgemeinstrom), wichtige Informationen, Notizen, Aufgaben, Beschwerden, Kündigungen, Termine an Mietverträgen,
+  Einheiten, Objekten (Häusern) oder Wirtschaftseinheiten anlegen; Dokumente in die Mieterakte hochladen;
   versehentliche Einträge löschen. Verwenden, wenn ein Benutzer etwas zu Mietern, Wohnungen, Mietverträgen,
   Zählernummern, Mietkonto/Rückständen oder Dokumenten der Mieterakte wissen oder eintragen möchte.
 ---
@@ -49,7 +51,8 @@ typische Aufträge umsetzt. Den Volltext liefert auch das Werkzeug `wodis_hilfe`
 
 ## 3. Vom Mieter oder der Adresse zum Mietvertrag
 
-Fast alles hängt an der **Mietvertrag-ID** (GUID). So kommt man hin:
+Die meisten Aufträge hängen an der **Mietvertrag-ID** (GUID); Haus-Themen an Objekt oder Wirtschaftseinheit
+(Abschnitt 4). So kommt man hin:
 
 | Ausgangspunkt | Weg |
 |---|---|
@@ -71,27 +74,56 @@ Saldo = Soll − Haben: **positiv = Rückstand** des Mieters, **negativ = Guthab
 
 ## 4. Aktivitäten (Notizen, wichtige Informationen, Zählernummern, Aufgaben, Termine)
 
+### Ebenen: woran eine Aktivität hängt
+
+Aktivitäten hängen an genau einem **Träger**. In jedem Werkzeug gibt man **genau eine** dieser IDs an:
+
+| Ebene | Parameter | ID kommt aus | Typisch für |
+|---|---|---|---|
+| Mietvertrag | `mietvertragId` | `wodis_get_einheit` → `aktuellerMietvertrag.id`, `wodis_search_mietvertraege` | alles zum Mieter: Zählernummern des Mieters, Beschwerde, Kündigung, Telefonnotiz |
+| Einheit (Wohnung, Verwaltungseinheit/VE) | `einheitId` | `wodis_get_objekt` (Einheiten), `wodis_search_einheiten` | Angaben zur Wohnung, die beim Mieterwechsel bleiben |
+| Objekt (Gebäude/Haus) | `objektId` | `wodis_search_objekte(strasse)` | Hauptzähler und Allgemeinstrom eines Hauses, Hausthemen |
+| Wirtschaftseinheit (WE/WIE) | `wirtschaftseinheitId` | `wodis_get_objekt` → Wirtschaftseinheit, `wodis_search_wirtschaftseinheiten` | Themen der ganzen WE, Zähler für Allgemeinbereiche der WE |
+
+* Die verfügbaren Arten hängen von der Ebene ab: Mietvertrag und Einheit haben die Mieter-Zählerarten, Objekt und
+  WE die Art „Zählernummern Hauptzähler Wasser/Strom/Gas WIE“. Deshalb `wodis_list_aktivitaetstypen` immer mit
+  derselben ID aufrufen, an der man anlegen will.
+* **Zähler für Allgemeinbereiche** (Allgemeinstrom, Hauptwasserzähler, Gaszähler der Zentralheizung,
+  Gartenwasser): laut Hinweistext der Art „in der WIE/dem Objekt (bei mehreren in der WIE)“ erfassen. Hat die WE
+  nur ein Haus, an der WE; hat sie mehrere Häuser, am jeweiligen Objekt. Im Zweifel den Benutzer fragen.
+* **Zähler des Mieters**: Die Hinweistexte sagen „auf Mietvertrag und/oder VE erfassen“. Wenn der Benutzer keine
+  Ebene nennt, nachfragen oder die bisherige Praxis aus `wodis_list_aktivitaeten` ablesen.
+
 ### Begriffe
 
 * **Aktivitätsart** (`aktivitaetstyp`): z. B. „StromzählerNummer“ oder „Beschwerde“. Jede Art gehört zu einem
   **Systemtyp**: Notiz, Aufgabe oder Termin. Der Systemtyp bestimmt die Zusatzfelder.
-* **Wichtige Informationen**: Notizen mit `alsWichtigAnzeigen: true` erscheinen am Mietvertrag oben unter
+* **Wichtige Informationen**: Notizen mit `alsWichtigAnzeigen: true` erscheinen am Träger oben unter
   „Wichtige Informationen“, alle anderen unter „Aktuell“. Die Zählernummer-Arten stehen dort standardmäßig, eine
   normale Notiz nicht.
-* **Merkmale**: Zusatzangaben einer Art, teils mit fester Auswahl, teils Pflicht, teils vorbelegt.
-* Aktivitäten werden derzeit **nur an Mietverträgen** angelegt.
+* **Merkmale**: Zusatzangaben einer Art, teils mit fester Auswahl, teils Pflicht, teils vorbelegt, teils mit
+  **Mehrfachauswahl** (`mehrfach: true`; Werte dann kommagetrennt angeben).
 
-Vor dem Anlegen `wodis_list_aktivitaetstypen(mietvertragId)` aufrufen. Das zeigt die aktuell eingerichteten Arten
-mit Merkmalen, erlaubten Werten, Vorbelegung und Hinweistext (`beschreibungVorlage`). Die Tabelle unten ist der
-Stand bei Erstellung dieser Anleitung; maßgeblich ist immer die Live-Liste.
+Vor dem Anlegen `wodis_list_aktivitaetstypen` (mit der ID der Ebene) aufrufen. Das zeigt die aktuell eingerichteten
+Arten mit Merkmalen, erlaubten Werten, Vorbelegung, vorbelegtem Titel (`bezeichnungVorlage`), Hinweistext
+(`beschreibungVorlage`) und ob sie unter „Wichtige Informationen“ erscheinen (`alsWichtigAnzeigen`). Die Tabellen
+unten sind der Stand bei Erstellung dieser Anleitung; maßgeblich ist immer die Live-Liste.
+
+### Vorhandene Aktivitäten lesen: `wodis_list_aktivitaeten`
+
+`wodis_list_aktivitaeten(<eine ID>, bereich?, details?, max?)` zeigt, was schon eingetragen ist, wie die Reiter
+„Wichtige Informationen“ und „Aktuell“ der Oberfläche. `bereich`: `wichtig`, `aktuell` oder `alle` (Standard).
+Mit `details` (Standard `true`) kommen je Eintrag Art, Titel, `text` (z. B. die Zählernummer), `beschreibung`,
+Merkmale (z. B. Zählertyp), Termine/Fälligkeit, `erfasst` und `erfasstVon`. Damit beantwortet man Fragen wie
+„Welche Gaszählernummer ist beim Mieter hinterlegt?“ und prüft **vor** dem Anlegen, ob es den Eintrag schon gibt.
 
 ### Felder von `wodis_create_aktivitaet`
 
 | Feld | Pflicht | Bedeutung |
 |---|---|---|
-| `mietvertragId` | ja | Mietvertrag (GUID) |
+| `mietvertragId` / `einheitId` / `objektId` / `wirtschaftseinheitId` | genau eine | Träger (siehe Ebenen) |
 | `aktivitaetstyp` | ja | Name der Art (z. B. `"GaszählerNummer"`) oder deren ID |
-| `bezeichnung` | ja | Titel, wie er in der Liste erscheint |
+| `bezeichnung` | nein* | Titel, wie er in der Liste erscheint. *Standard: vorbelegter Titel der Art (Zählerarten); sonst Pflicht |
 | `text` | ja | Inhalt/Notiztext. **Bei Zählernummern: die Zählernummer selbst.** Zeilenumbrüche werden zu Absätzen |
 | `beschreibung` | nein | Nur bei Arten mit `beschreibungMoeglich: true`. Ohne Angabe wird wie in der Oberfläche der Hinweistext der Art übernommen |
 | `merkmale` | nein* | Objekt `{ "Merkmalname": "Wert" }`. Auswahlwerte exakt wie gelistet. *Pflicht-Merkmale ohne Vorbelegung müssen gesetzt werden |
@@ -100,18 +132,31 @@ Stand bei Erstellung dieser Anleitung; maßgeblich ist immer die Live-Liste.
 | `start`, `ende`, `ort` | `start` bei Termin | Nur Termin: `YYYY-MM-DDTHH:mm` (Ortszeit Deutschland). `ende` Standard = `start` |
 | `confirm` | ja | `true`, nachdem der Benutzer bestätigt hat |
 
-Antwort: `{ angelegt: true, id, typ, systemtyp }`. Die `id` merken, damit ein Fehleintrag mit
+Antwort: `{ angelegt: true, id, typ, systemtyp, traeger, bezeichnung }`. Die `id` merken, damit ein Fehleintrag mit
 `wodis_delete_aktivitaet(id)` wieder entfernt werden kann.
 
-### Aktivitätsarten an Mietverträgen
+### Aktivitätsarten
 
-| Art (`aktivitaetstyp`) | Systemtyp | Wichtig (Standard) | Merkmale (Pflicht = **fett**) | Zusatzfelder |
+Gemeinsame Arten auf **allen Ebenen**: `Notiz`, `Aufgabe`, `Beschwerde`, `Telefonprotokoll`,
+`Kündigung durch Mieter`, `Kündigung durch Wohnungsunternehmen`, `Interessenten Unterlagen Mietvertrag`, `Termin`,
+`Besichtigungstermin`. Dazu kommen die Zählerarten der jeweiligen Ebene:
+
+| Art (`aktivitaetstyp`) | Ebenen | Titel vorbelegt | Merkmal |
+|---|---|---|---|
+| `GaszählerNummer` | Mietvertrag, Einheit | „Gaszählernummer Mieter“ | **Zählertyp Gas**: „Gaszähler Mieter“ (vorbelegt) |
+| `StromzählerNummer` | Mietvertrag, Einheit | „Stromzählernummer Mieter“ | **Zählertyp Strom**: „Stromzähler Mieter“ (vorbelegt) |
+| `KaltWasserzählerNummer` | Mietvertrag, Einheit | „Kaltwasserzählernummer Mieter“ | **Zählertyp Kaltwasser**: „Kaltwasserzähler Mieter“ (vorbelegt) |
+| `WarmWasserzählerNummer` | Mietvertrag, Einheit | „Warmwasserzählernummer Mieter“ | Zählertyp Warmwasser: „Warmwasserzähler Mieter“ (**nicht** vorbelegt, bitte setzen) |
+| `Zählernummern Hauptzähler Wasser/Strom/Gas WIE` | Objekt, Wirtschaftseinheit | „Zählernummern Hauptzähler Wasser/Strom/Gas“ | Zählertyp WIE (**Mehrfachauswahl**): Stromzähler Allgemeinstrom (vorbelegt), Hauptwasserzähler (kalt), Hauptwasserzähler (warm), Gaszähler (Zentralheizung), Gartenwasser allgemein |
+
+Alle Zählerarten sind Notizen, stehen standardmäßig unter „Wichtige Informationen“ und erlauben eine
+`beschreibung`. Pflicht-Merkmale sind **fett**.
+
+Details der gemeinsamen Arten:
+
+| Art (`aktivitaetstyp`) | Systemtyp | Wichtig (Standard) | Merkmale | Zusatzfelder |
 |---|---|---|---|---|
 | `Notiz` | Notiz | nein | – | – |
-| `GaszählerNummer` | Notiz | ja | **Zählertyp Gas**: „Gaszähler Mieter“ (vorbelegt) | `beschreibung` möglich |
-| `StromzählerNummer` | Notiz | ja | **Zählertyp Strom**: „Stromzähler Mieter“ (vorbelegt) | `beschreibung` möglich |
-| `KaltWasserzählerNummer` | Notiz | ja | **Zählertyp Kaltwasser**: „Kaltwasserzähler Mieter“ (vorbelegt) | `beschreibung` möglich |
-| `WarmWasserzählerNummer` | Notiz | ja | Zählertyp Warmwasser: „Warmwasserzähler Mieter“ (**nicht** vorbelegt, bitte setzen) | `beschreibung` möglich |
 | `Aufgabe` | Aufgabe | – | Aufgabenstatus: Nicht begonnen, In Bearbeitung, Wartet auf jemanden anderen, Zurückgestellt, Erledigt, Aufgabe beendet · Kategorie (Freitext) · Aufgabe erledigt (Zahl) | `beginn`, `faellig` |
 | `Beschwerde` | Aufgabe | – | Beschwerdegrund: Lärm, Ruhestörung, Umfeld, Sonstiges | `beginn`, `faellig` |
 | `Telefonprotokoll` | Aufgabe | – | – | `beginn`, `faellig` |
@@ -121,8 +166,10 @@ Antwort: `{ angelegt: true, id, typ, systemtyp }`. Die `id` merken, damit ein Fe
 | `Termin` | Termin | – | Kategorie (Freitext) | `start`, `ende`, `ort` |
 | `Besichtigungstermin` | Termin | – | – | `start`, `ende`, `ort` |
 
-Hinweistext der Zählernummer-Arten (wird als Beschreibung übernommen): „…nummer auf Mietvertrag und/oder VE
-erfassen. Beachten: bei Zählertausch ist die neue Zählernummer mit Tauschdatum zu erfassen.“
+Hinweistexte (werden ohne eigene `beschreibung` als Beschreibung übernommen): Mieter-Zählerarten „…nummer auf
+Mietvertrag und/oder VE erfassen“, Hauptzähler „In der WIE/dem Objekt (bei mehreren in der WIE) die Zähler für die
+Allgemeinbereiche erfassen“, jeweils mit „Beachten: bei Zählertausch ist die neue Zählernummer mit Tauschdatum zu
+erfassen.“
 
 Der Server legt nur die Aktivität an und ändert keine Vertragsdaten. Ein Kündigungsdatum zum Beispiel trägt die
 Sachbearbeitung weiterhin in der Oberfläche ein.
@@ -144,7 +191,27 @@ Sachbearbeitung weiterhin in der Oberfläche ein.
 
 Gas und Strom gehen genauso (`GaszählerNummer` / „Gaszählernummer Mieter“, `StromzählerNummer` /
 „Stromzählernummer Mieter“). Bei **Warmwasser** das Merkmal mitgeben:
-`"merkmale": { "Zählertyp Warmwasser": "Warmwasserzähler Mieter" }`.
+`"merkmale": { "Zählertyp Warmwasser": "Warmwasserzähler Mieter" }`. `bezeichnung` kann bei den Zählerarten
+entfallen; dann gilt der vorbelegte Titel. Vorher mit `wodis_list_aktivitaeten(…, bereich: "wichtig")` prüfen, ob
+die Nummer schon eingetragen ist.
+
+**Hauptzähler / Allgemeinstrom am Haus erfassen.** Beispielauftrag: „Trag für das Haus Beispielstraße 3 den
+Allgemeinstromzähler 99887766 ein.“
+
+1. `wodis_search_objekte(strasse: "Beispielstraße")` → Objekt-ID. Gehört die WE nur zu diesem Haus, ggf. die
+   WE nehmen (`wodis_get_objekt` zeigt die Wirtschaftseinheit). Ebene im Zweifel mit dem Benutzer klären.
+2. `wodis_list_aktivitaeten(objektId, bereich: "wichtig")`: Gibt es den Zähler schon?
+3. Bestätigen lassen, dann:
+
+```json
+{ "objektId": "<id>", "aktivitaetstyp": "Zählernummern Hauptzähler Wasser/Strom/Gas WIE",
+  "text": "99887766", "merkmale": { "Zählertyp WIE": "Stromzähler Allgemeinstrom" }, "confirm": true }
+```
+
+Den Zählertyp immer ausdrücklich setzen, auch für Allgemeinstrom: Die Vorbelegung würde sonst bei jedem Hauptzähler
+„Stromzähler Allgemeinstrom“ eintragen. Mehrere Zähler: am besten je Zähler ein Eintrag mit genau einem Zählertyp,
+dann lässt sich jeder Tausch einzeln nachvollziehen. Mehrere Zählertypen in einem Eintrag sind möglich
+(`"Stromzähler Allgemeinstrom, Hauptwasserzähler (kalt)"`), dann im Text je Zeile „Zählertyp: Nummer“.
 
 **Zählertausch.** Eine neue Aktivität derselben Art mit der **neuen** Nummer und dem **Tauschdatum** anlegen, z. B.
 `"text": "87654321\nTausch am 01.12.2026, alter Zähler 12345678"`. Den alten Eintrag nicht löschen; er dokumentiert
@@ -275,11 +342,9 @@ bestätigt das ausdrücklich (`trotzDublette: true`). Kontakte löschen kann der
 
 ## 7. Was (noch) nicht geht
 
-* Vorhandene Aktivitäten **auflisten oder lesen** (z. B. „Welche Gaszählernummer ist hinterlegt?“). Dafür gibt es noch
-  kein Werkzeug; der Benutzer sieht sie in der Oberfläche unter „Wichtige Informationen“ / „Aktuell“.
 * Aktivitäten oder Dokumente **ändern**. Stattdessen einen neuen Eintrag anlegen oder den alten löschen und neu
   anlegen, nach Rückfrage.
-* Aktivitäten oder Uploads an Objekten, Einheiten oder Kontakten (nur Mietverträge). Andere Systemtypen als Notiz,
+* Aktivitäten an Kontakten; Archiv-Uploads an anderen Trägern als Mietverträgen. Andere Systemtypen als Notiz,
   Aufgabe und Termin.
 * Vertragsdaten ändern (Miete, Kündigungsdatum, Kaution …), Buchungen, Mahnungen.
 
