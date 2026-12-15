@@ -64,7 +64,9 @@ claude mcp add wodis -e WODIS_DATABASE=1234567_FIRMA_PRD -- node /pfad/zu/wodis-
 
 ## Login
 
-Es gibt drei Wege. Alle enden in derselben gespeicherten Sitzung.
+Es gibt drei Wege, dazu den **vollautomatischen Login** mit Passwort-Manager
+(siehe [Automatischer Login mit Passwort-Manager](#automatischer-login-mit-passwort-manager)).
+Alle enden in derselben gespeicherten Sitzung.
 
 | Weg | Ablauf | Passwort im Chat? |
 |---|---|---|
@@ -92,7 +94,68 @@ die Tokens. Details zum erfassten Ablauf stehen in [scripts/wodis_client/AUTH.md
     Bonus und für das Angemeldet-Bleiben nicht nötig.
 * **Harte Grenze:** Die SSO-Sitzung des Herstellers endet **5 Tage** nach dem Login mit Code. Danach ist
   einmal ein neuer Login mit Passwort und Code nötig. Das lässt sich durch kein Erneuern verlängern.
-  Wann es so weit ist, steht in `wodis_auth_status` als `ssoSessionValidUntil`.
+  Wann es so weit ist, steht in `wodis_auth_status` als `ssoSessionValidUntil`. Mit einem
+  Passwort-Manager (nächster Abschnitt) erledigt der Server auch diesen Login selbst.
+
+### Automatischer Login mit Passwort-Manager
+
+Liegen Benutzername, Passwort und das TOTP-Secret in einem Passwort-Manager, meldet sich der Server
+**komplett selbst** an, auch nach Ablauf der 5 Tage. Dann ist weder ein Code im Chat noch eine Login-Seite
+nötig, und kein Geheimnis steht in der MCP-Konfiguration.
+
+Reihenfolge: Access-Token → Refresh-Token → stille Neuanmeldung mit SSO-Cookies → **automatischer Login**
+mit Passwort und TOTP aus der Quelle. Das passiert beim Start, bei jeder Abfrage und im Keepalive.
+
+**Bitwarden / Vaultwarden (eingebaut, über die offizielle `bw`-CLI):**
+
+1. Einmalig auf dem Rechner: `npm i -g @bitwarden/cli`, bei Vaultwarden `bw config server https://vault.example.com`,
+   dann `bw login` (oder `BW_CLIENTID`/`BW_CLIENTSECRET` für einen API-Key-Login setzen).
+2. Eintrag anlegen: Benutzername, Passwort, **Authentifizierungsschlüssel (TOTP)**. Optional die
+   benutzerdefinierten Felder `WODIS_SESSION_KEY` (versteckt) und `WODIS_DATABASE`.
+3. Konfiguration:
+
+```json
+"env": {
+  "WODIS_BITWARDEN_ITEM": "<ID oder exakter Name des Eintrags>",
+  "WODIS_BITWARDEN_PASSWORD_FILE": "/pfad/zur/datei-mit-master-passwort",
+  "WODIS_DATABASE": "1234567_FIRMA_PRD"
+}
+```
+
+Zum Entsperren reicht eines davon: `BW_SESSION`, `WODIS_BITWARDEN_PASSWORD_FILE` (Datei mit Rechten `0600`)
+oder `BW_PASSWORD`. Den Code berechnet der Server aus dem TOTP-Secret erst im Moment des Logins (RFC 6238,
+auch `otpauth://`-URIs mit `algorithm`, `digits`, `period`). Bei Vaultwarden mit eigener CA zusätzlich
+`NODE_EXTRA_CA_CERTS=/pfad/zur/ca.crt` setzen.
+
+**Beliebiger Passwort-Manager (`pass`, 1Password `op`, KeePassXC, SOPS, eigenes Skript):**
+
+`WODIS_CREDENTIALS_COMMAND` ist ein Befehl, der JSON oder `KEY=VALUE`-Zeilen ausgibt. Erkannt werden
+`username`/`WODIS_USERNAME`, `password`/`WODIS_PASSWORD`, `totp`/`WODIS_TOTP_SECRET` (Seed oder
+`otpauth://`), `sessionKey`/`WODIS_SESSION_KEY` und `database`/`WODIS_DATABASE`. Liefert der Manager nur
+fertige Codes, gibt `WODIS_OTP_COMMAND` den aktuellen Code aus.
+
+```bash
+# Beispiele
+WODIS_CREDENTIALS_COMMAND='sops -d ~/secrets/wodis.env'
+# 1Password: Vorlage mit Zeilen wie  WODIS_PASSWORD={{ op://Privat/Wodis/password }}
+WODIS_CREDENTIALS_COMMAND='op inject -i ~/secrets/wodis.env.tpl'
+WODIS_OTP_COMMAND='op item get Wodis --otp'
+```
+
+**Schutz:**
+
+* Werte werden nur bei Bedarf geholt, nicht zwischengespeichert und nie protokolliert. Die stderr-Ausgabe
+  der Befehle wird verworfen. Fehlermeldungen enthalten nur den Exit-Code.
+* Schlägt ein automatischer Login fehl, wartet der Server `WODIS_AUTO_LOGIN_BACKOFF_MINUTES` (Standard 15)
+  bis zum nächsten automatischen Versuch, damit das Konto nicht durch Fehlversuche gesperrt wird.
+  `wodis_auth_status` zeigt dann `autoLoginError` und `autoLoginPausedUntil`. `wodis_login` ohne Parameter
+  startet sofort einen neuen Versuch.
+* Liegt das TOTP-Secret neben dem Passwort, schützt der zweite Faktor nur noch so gut wie der
+  Passwort-Manager selbst. Den Manager deshalb mit eigenem Konto bzw. Tresor nur für diesen Zweck betreiben.
+* `WODIS_AUTO_LOGIN=0` nutzt die Quelle nur noch für `wodis_login` und `wodis-mcp login`, nicht automatisch.
+
+Testen im Terminal: `node dist/index.js login` meldet sich mit konfigurierter Quelle ohne Rückfrage an
+(`--manual` erzwingt die Eingabe).
 
 ### Hinweise für Agenten (Grok, Claude, …)
 
@@ -106,7 +169,8 @@ die Tokens. Details zum erfassten Ablauf stehen in [scripts/wodis_client/AUTH.md
 
 1. Einfach die Wodis-Tools benutzen. Der Server kümmert sich selbst um Tokens.
 2. Meldet ein Tool „Nicht bei Wodis angemeldet“, den Benutzer um einen Login bitten: `wodis_login`
-   und den 6-stelligen Code per `wodis_login_otp`, oder `wodis_login_page`.
+   und den 6-stelligen Code per `wodis_login_otp`, oder `wodis_login_page`. Zeigt `wodis_auth_status`
+   `autoLogin: true`, genügt `wodis_login` ohne Parameter, ohne Rückfrage beim Benutzer.
 3. Wer den Benutzer **vorab erinnern** möchte, liest `ssoSessionValidUntil` aus `wodis_auth_status`
    und weist etwa 24 Stunden vorher auf den fälligen Login mit Code hin. Am besten passiert das, wenn
    Wodis ohnehin benutzt wird, nicht über einen eigenen Zeitplan.
@@ -153,6 +217,14 @@ Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wo
 | `WODIS_ALLOW_WRITE` | – | `1` schaltet schreibende Tools frei (`wodis_create_kontakt`) |
 | `WODIS_WRITE_DATABASES` | – | Kommagetrennte Datenbanken, in denen geschrieben werden darf, z. B. `1234567_FIRMA_EDU`. Leer = Schreiben immer abgelehnt |
 | `WODIS_ALLOW_SELF_UPDATE` | – | `1` schaltet das Tool `wodis_self_update` frei |
+| `WODIS_BITWARDEN_ITEM` | – | ID oder Name eines Bitwarden-/Vaultwarden-Eintrags. Schaltet den automatischen Login ein |
+| `WODIS_BITWARDEN_PASSWORD_FILE` | – | Datei mit dem Master-Passwort für `bw unlock` (Alternativen: `BW_SESSION`, `BW_PASSWORD`) |
+| `WODIS_BITWARDEN_BIN` | `bw` | Pfad zur Bitwarden-CLI |
+| `WODIS_CREDENTIALS_COMMAND` | – | Befehl, der Zugangsdaten als JSON oder `KEY=VALUE` ausgibt. Schaltet den automatischen Login ein |
+| `WODIS_OTP_COMMAND` | – | Befehl, der den aktuellen TOTP-Code ausgibt |
+| `WODIS_AUTO_LOGIN` | `1` mit Quelle | `0` = Quelle nur für ausdrückliche Logins nutzen |
+| `WODIS_AUTO_LOGIN_BACKOFF_MINUTES` | `15` | Pause nach einem fehlgeschlagenen automatischen Login |
+| `WODIS_SECRET_TIMEOUT_SECONDS` | `30` | Zeitlimit je Befehl der Geheimnis-Quelle |
 
 ## Schreiben (optional)
 
@@ -186,8 +258,8 @@ bewusst nicht.
   ist dann die Token-Erneuerung bei Keycloak.
 * Schreibende Anfragen werden bei Serverfehlern **nicht** automatisch wiederholt, damit keine doppelten
   Datensätze entstehen.
-* Werden Passwörter im Chat übergeben, landen sie im Modell und im Gesprächsverlauf. Besser sind die
-  Login-Seite, das Terminal oder Umgebungsvariablen.
+* Werden Passwörter im Chat übergeben, landen sie im Modell und im Gesprächsverlauf. Besser sind ein
+  Passwort-Manager (automatischer Login), die Login-Seite, das Terminal oder Umgebungsvariablen.
 * `session.json` enthält gültige Zugangsdaten zu echten Mieterdaten. Die Datei gehört **nie** in Git,
   sie ist in `.gitignore`. Auf Servern `WODIS_SESSION_KEY` setzen.
 * Die immo-erp-API ist intern und undokumentiert (erfasst mit Version 26.198). Feldnamen können sich mit
@@ -199,4 +271,5 @@ bewusst nicht.
 npm run dev -- status     # direkt aus src/ via tsx
 npm run typecheck
 npm run build
+npm test                  # Unit-Tests (node:test), u. a. RFC-6238-Testvektoren
 ```
