@@ -250,8 +250,9 @@ Beschwerdeführer und Sachverhalt.
   "ort": "Beispielstraße 3, 2. OG links", "confirm": true }
 ```
 
-**Fehleintrag entfernen:** `wodis_delete_aktivitaet(aktivitaetId)` zuerst ohne `confirm` (Vorschau), dann mit
-`confirm: true`.
+**Fehleintrag entfernen:** `wodis_delete_aktivitaet(aktivitaetId)` zuerst ohne `confirm` (Vorschau: Art, Titel,
+erfasst), dann mit `confirm: true`. Funktioniert auf allen Ebenen; die ID liefern `wodis_create_aktivitaet` und
+`wodis_list_aktivitaeten`. Danach mit `wodis_list_aktivitaeten` prüfen, dass der Eintrag weg ist.
 
 ### Typische Fehlermeldungen
 

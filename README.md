@@ -315,8 +315,9 @@ Ablauf wie in der Oberfläche: Vorlage der Art laden (`GET …/elemente-{systemt
 (Mietvertrag, WE, Objekt, Einheit, Geschäftspartner), Standard-Bearbeiter und vorbelegte Merkmale kommen aus der
 Vorlage. Merkmale werden per Name gesetzt (`{"Aufgabenstatus": "In Bearbeitung"}`). Auswahlwerte und Pflicht-Merkmale
 werden vor dem ersten Schreibzugriff geprüft. Die Anfragen sind gegen die Aufzeichnungen geprüft und stimmen Feld für
-Feld überein. Löschen: `DELETE /kommunikation/private/kommunikationselemente/{id}`. Ohne `confirm: true` zeigt
-`wodis_delete_aktivitaet` nur an, was gelöscht würde.
+Feld überein. Löschen: `DELETE /kommunikation/private/kommunikationselemente/{id}`, unabhängig von der Ebene (live
+geprüft am Mietvertrag und am Objekt). Ohne `confirm: true` zeigt `wodis_delete_aktivitaet` nur an, was gelöscht
+würde.
 
 * **Lesen:** `wodis_list_aktivitaeten` liest die Reiter „Wichtige Informationen“ und „Aktuell“
   (`GET /kommunikation/private/kommunikationselemente?traegerId&stammdatenbereich&prioritaetIntern=Wichtig|Aktuell`)
@@ -376,7 +377,8 @@ Archiv, Akten, Belegdatum, Aufbewahrung und ob das Löschrecht vorhanden ist. Mi
 folgt `DELETE /archivierung/private/dokumente/{id}`, so wie die Oberfläche es sendet. Das Löschen ist endgültig.
 
 Alle Schreibwerkzeuge prüfen zuerst `WODIS_ALLOW_WRITE`/`WODIS_WRITE_DATABASES` und wiederholen schreibende Anfragen
-bei Serverfehlern nie automatisch. Bisher sind sie nur für **Mietverträge** aufgezeichnet und freigegeben.
+bei Serverfehlern nie automatisch. Aktivitäten gibt es auf allen vier Ebenen (Mietvertrag, Einheit, Objekt,
+Wirtschaftseinheit). Archiv-Upload und Dokumente sind bisher nur für **Mietverträge** aufgezeichnet und freigegeben.
 
 ## Sicherheit
 

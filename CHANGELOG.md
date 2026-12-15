@@ -13,6 +13,9 @@ sofern ein Eintrag nichts anderes sagt.
   (Allgemeinstrom, Hauptwasserzähler, Gaszähler Zentralheizung, Gartenwasser).
 * Neu (lesend): `wodis_list_aktivitaeten` liest „Wichtige Informationen“ und „Aktuell“ eines Trägers, auf Wunsch mit
   Text, Beschreibung und Merkmalen, z. B. hinterlegte Zählernummern.
+* Live geprüft am Objekt: Die in der Oberfläche angelegten Testeinträge (wichtige Information und Aufgabe) liest
+  `wodis_list_aktivitaeten` mit Text und Merkmalen. `wodis_delete_aktivitaet` löscht sie, danach sind beide Reiter
+  leer. Löschen funktioniert damit unabhängig von der Ebene.
 * `bezeichnung` ist optional, wenn die Art einen Titel vorbelegt (alle Zählerarten). Die Typliste zeigt ihn als
   `bezeichnungVorlage`.
 * Anleitung (`wodis_hilfe` / Skill): Ebenen, Zuordnung von Haus- und Mieterzählern, Rezept „Hauptzähler /
