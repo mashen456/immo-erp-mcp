@@ -3,6 +3,15 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.9.1
+
+* Anleitung, README und Server-Anweisungen: neuer Abschnitt „Wirtschaftseinheit oder Objekt?“. Eine WE kann mehrere
+  Häuser umfassen (z. B. Hausnummer 32 und 34), jedes mit eigenen Zählern. Hat die WE mehrere Objekte, gehören
+  Hauszähler an das Objekt mit der passenden Hausnummer; hat sie nur eines, an die WE. Vor dem Anlegen
+  `wodis_get_wirtschaftseinheit` prüfen, beim Suchen nach vorhandenen Einträgen Objekt und WE abfragen.
+* Live geprüft an einer Wirtschaftseinheit: Testinformation angelegt, in der Oberfläche an der WE gefunden (nicht
+  am Objekt), gelesen und wieder gelöscht. Danach sind beide Reiter leer.
+
 ## 0.9.0
 
 * Aktivitäten auf allen Ebenen: `wodis_create_aktivitaet` und `wodis_list_aktivitaetstypen` nehmen genau eine von

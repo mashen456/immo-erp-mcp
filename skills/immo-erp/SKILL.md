@@ -82,17 +82,33 @@ Aktivitäten hängen an genau einem **Träger**. In jedem Werkzeug gibt man **ge
 |---|---|---|---|
 | Mietvertrag | `mietvertragId` | `wodis_get_einheit` → `aktuellerMietvertrag.id`, `wodis_search_mietvertraege` | alles zum Mieter: Zählernummern des Mieters, Beschwerde, Kündigung, Telefonnotiz |
 | Einheit (Wohnung, Verwaltungseinheit/VE) | `einheitId` | `wodis_get_objekt` (Einheiten), `wodis_search_einheiten` | Angaben zur Wohnung, die beim Mieterwechsel bleiben |
-| Objekt (Gebäude/Haus) | `objektId` | `wodis_search_objekte(strasse)` | Hauptzähler und Allgemeinstrom eines Hauses, Hausthemen |
-| Wirtschaftseinheit (WE/WIE) | `wirtschaftseinheitId` | `wodis_get_objekt` → Wirtschaftseinheit, `wodis_search_wirtschaftseinheiten` | Themen der ganzen WE, Zähler für Allgemeinbereiche der WE |
+| Objekt (Gebäude/Haus) | `objektId` | `wodis_search_objekte(strasse)`, `wodis_get_wirtschaftseinheit` → `objekte` | ein einzelnes Haus (eine Hausnummer): seine Hauptzähler und sein Allgemeinstrom, Hausthemen |
+| Wirtschaftseinheit (WE/WIE) | `wirtschaftseinheitId` | `wodis_get_objekt` → `wirtschaftseinheit.id`, `wodis_search_wirtschaftseinheiten` | die ganze WE mit allen ihren Häusern; Zähler, wenn die WE nur ein Haus hat oder der Zähler alle Häuser versorgt |
 
 * Die verfügbaren Arten hängen von der Ebene ab: Mietvertrag und Einheit haben die Mieter-Zählerarten, Objekt und
   WE die Art „Zählernummern Hauptzähler Wasser/Strom/Gas WIE“. Deshalb `wodis_list_aktivitaetstypen` immer mit
   derselben ID aufrufen, an der man anlegen will.
-* **Zähler für Allgemeinbereiche** (Allgemeinstrom, Hauptwasserzähler, Gaszähler der Zentralheizung,
-  Gartenwasser): laut Hinweistext der Art „in der WIE/dem Objekt (bei mehreren in der WIE)“ erfassen. Hat die WE
-  nur ein Haus, an der WE; hat sie mehrere Häuser, am jeweiligen Objekt. Im Zweifel den Benutzer fragen.
 * **Zähler des Mieters**: Die Hinweistexte sagen „auf Mietvertrag und/oder VE erfassen“. Wenn der Benutzer keine
   Ebene nennt, nachfragen oder die bisherige Praxis aus `wodis_list_aktivitaeten` ablesen.
+
+### Wirtschaftseinheit oder Objekt?
+
+Eine Wirtschaftseinheit (Hauptwirtschaftseinheit) kann **mehrere Häuser** umfassen. Beispiel: WE „Beispielstadt,
+Musterstraße 32 – 34“ mit Objekt 1 = Hausnummer 32 und Objekt 2 = Hausnummer 34. Jedes Haus kann **eigene Zähler**
+haben (eigener Allgemeinstrom, eigener Hauptwasserzähler …). Deshalb vor jedem Hauseintrag die Ebene bestimmen:
+
+1. Vom Haus zur WE: `wodis_get_objekt(objektId)` → `wirtschaftseinheit.id`. Dann
+   `wodis_get_wirtschaftseinheit(id)` → `anzahlObjekte` und `objekte` (Nummer, Bezeichnung, Adresse).
+2. **Nur ein Objekt** in der WE: an der WE erfassen (`wirtschaftseinheitId`). So sagt es der Hinweistext der
+   Zählerart: „in der WIE/dem Objekt (bei mehreren in der WIE)“.
+3. **Mehrere Objekte**: Was zu einem Haus gehört (dessen Allgemeinstrom, Hauptwasserzähler, Gaszähler der
+   Zentralheizung, Gartenwasser), am **Objekt mit der passenden Hausnummer** erfassen (`objektId`). An der WE nur,
+   was wirklich für alle Häuser gilt, z. B. ein gemeinsamer Zähler oder eine gemeinsame Heizung für die ganze Anlage.
+4. Im Zweifel den Benutzer fragen und dabei Hausnummer bzw. WE nennen („am Haus Nr. 34 oder an der ganzen WE
+   32 – 34?“). In der Bestätigung immer die gewählte Ebene nennen.
+
+Einträge an der WE erscheinen **nicht** bei ihren Objekten (live geprüft). Wer prüft, ob ein Zähler schon
+eingetragen ist, fragt deshalb mit `wodis_list_aktivitaeten` das Objekt **und** die WE ab.
 
 ### Begriffe
 
@@ -198,10 +214,12 @@ die Nummer schon eingetragen ist.
 **Hauptzähler / Allgemeinstrom am Haus erfassen.** Beispielauftrag: „Trag für das Haus Beispielstraße 3 den
 Allgemeinstromzähler 99887766 ein.“
 
-1. `wodis_search_objekte(strasse: "Beispielstraße")` → Objekt-ID. Gehört die WE nur zu diesem Haus, ggf. die
-   WE nehmen (`wodis_get_objekt` zeigt die Wirtschaftseinheit). Ebene im Zweifel mit dem Benutzer klären.
-2. `wodis_list_aktivitaeten(objektId, bereich: "wichtig")`: Gibt es den Zähler schon?
-3. Bestätigen lassen, dann:
+1. `wodis_search_objekte(strasse: "Beispielstraße")` → Objekt-ID des Hauses mit der genannten Hausnummer.
+2. Ebene bestimmen (siehe „Wirtschaftseinheit oder Objekt?“): `wodis_get_objekt` → `wirtschaftseinheit.id` →
+   `wodis_get_wirtschaftseinheit`. Mehrere Objekte in der WE: am Objekt anlegen. Nur dieses eine: an der WE
+   (`wirtschaftseinheitId` statt `objektId`). Im Zweifel fragen.
+3. `wodis_list_aktivitaeten(…, bereich: "wichtig")` am Objekt und an der WE: Gibt es den Zähler schon?
+4. Bestätigen lassen („Allgemeinstromzähler 99887766 am Haus Beispielstraße 3 anlegen?“), dann:
 
 ```json
 { "objektId": "<id>", "aktivitaetstyp": "Zählernummern Hauptzähler Wasser/Strom/Gas WIE",

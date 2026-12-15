@@ -302,7 +302,15 @@ eine Aufgabe am Objekt. Die Endpunkte sind auf allen Ebenen gleich, nur `stammda
 wechseln (`MIBU_Mietvertrag`, `…_TEBE_Verwaltungseinheit`, `…_TEBE_Objekt`, `…_TEBE_Wirtschaftseinheit`).
 Mietvertrag und Einheit haben die Mieter-Zählerarten, Objekt und WE die Art „Zählernummern Hauptzähler
 Wasser/Strom/Gas WIE“ (Zählertyp mit Mehrfachauswahl: Allgemeinstrom, Hauptwasserzähler kalt/warm, Gaszähler
-Zentralheizung, Gartenwasser). Die 13 Arten am Mietvertrag:
+Zentralheizung, Gartenwasser).
+
+**WE oder Objekt:** Eine Wirtschaftseinheit kann mehrere Häuser umfassen (z. B. Objekt 1 = Hausnummer 32,
+Objekt 2 = Hausnummer 34), und jedes Haus kann eigene Zähler haben. Hat die WE mehrere Objekte
+(`wodis_get_wirtschaftseinheit` → `anzahlObjekte`, `objekte`), gehören Hauszähler an das Objekt mit der passenden
+Hausnummer; hat sie nur eines, an die WE. Einträge an der WE erscheinen nicht bei den Objekten (live geprüft). Die
+Anleitung (`wodis_hilfe`, Abschnitt „Wirtschaftseinheit oder Objekt?“) beschreibt die Regel für Agenten.
+
+Die 13 Arten am Mietvertrag:
 
 | Systemtyp | Arten (Beispiele) | Zusatzfelder |
 |---|---|---|
@@ -316,8 +324,8 @@ Ablauf wie in der Oberfläche: Vorlage der Art laden (`GET …/elemente-{systemt
 Vorlage. Merkmale werden per Name gesetzt (`{"Aufgabenstatus": "In Bearbeitung"}`). Auswahlwerte und Pflicht-Merkmale
 werden vor dem ersten Schreibzugriff geprüft. Die Anfragen sind gegen die Aufzeichnungen geprüft und stimmen Feld für
 Feld überein. Löschen: `DELETE /kommunikation/private/kommunikationselemente/{id}`, unabhängig von der Ebene (live
-geprüft am Mietvertrag und am Objekt). Ohne `confirm: true` zeigt `wodis_delete_aktivitaet` nur an, was gelöscht
-würde.
+geprüft am Mietvertrag, am Objekt und an der Wirtschaftseinheit). Ohne `confirm: true` zeigt
+`wodis_delete_aktivitaet` nur an, was gelöscht würde.
 
 * **Lesen:** `wodis_list_aktivitaeten` liest die Reiter „Wichtige Informationen“ und „Aktuell“
   (`GET /kommunikation/private/kommunikationselemente?traegerId&stammdatenbereich&prioritaetIntern=Wichtig|Aktuell`)
