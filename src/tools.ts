@@ -96,15 +96,17 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
     {
       title: 'Wodis: Login starten',
       description:
-        'Startet den Wodis-Login (Aareon Keycloak). Ohne Parameter werden WODIS_USERNAME/WODIS_PASSWORD aus der Server-Konfiguration genutzt (empfohlen, ' +
-        'dann geht kein Passwort durch den Chat). Antwort "otp_required": danach wodis_login_otp mit dem 6-stelligen Code aus der Authenticator-App aufrufen. ' +
+        'Startet den Wodis-Login (Aareon Keycloak). Ohne Parameter: Ist eine Geheimnis-Quelle konfiguriert (z. B. WODIS_BITWARDEN_ITEM), läuft der ' +
+        'komplette Login inkl. TOTP-Code automatisch, nichts beim Benutzer erfragen. Sonst werden WODIS_USERNAME/WODIS_PASSWORD genutzt (dann geht kein ' +
+        'Passwort durch den Chat). Antwort "otp_required": danach wodis_login_otp mit dem 6-stelligen Code aus der Authenticator-App aufrufen. ' +
         'Alternative ohne Passwort im Chat: wodis_login_page.',
       inputSchema: {
         username: z.string().optional().describe('Wodis-Benutzername / E-Mail (optional, sonst WODIS_USERNAME)'),
         password: z.string().optional().describe('Passwort (optional, sonst WODIS_PASSWORD)'),
       },
     },
-    async ({ username, password }) => run(() => tm.login(username, password)),
+    async ({ username, password }) =>
+      run(() => (!username && !password && tm.secrets.configured ? tm.autoLogin() : tm.login(username, password))),
   );
 
   server.registerTool(

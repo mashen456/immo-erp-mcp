@@ -45,6 +45,22 @@ export interface AppConfig {
   allowWrite: boolean;
   /** Databases (e.g. "1234567_FIRMA_EDU") in which writes are allowed. Empty = writes always refused. */
   writeDatabases: string[];
+  /** Built-in Bitwarden/Vaultwarden source: item id or exact name (via the `bw` CLI). */
+  bitwardenItem?: string;
+  /** `bw` binary (default "bw" from PATH). */
+  bitwardenBin: string;
+  /** File with the Bitwarden master password for a non-interactive `bw unlock` (alternative: BW_SESSION / BW_PASSWORD). */
+  bitwardenPasswordFile?: string;
+  /** Any command that prints credentials as JSON or KEY=VALUE lines. */
+  credentialsCommand?: string;
+  /** Command that prints the current TOTP code. */
+  otpCommand?: string;
+  /** Timeout for one secret-source command. */
+  secretTimeoutMs: number;
+  /** Log in fully automatically (password + TOTP from the secret source) when no session can be renewed. */
+  autoLogin: boolean;
+  /** Minimum pause after a failed automatic login (protects the account against lockout). */
+  autoLoginBackoffMinutes: number;
 }
 
 const env = (k: string): string | undefined => {
@@ -85,6 +101,15 @@ export function loadConfig(): AppConfig {
       .split(',')
       .map((s) => s.trim().replace(/^yuneo_database:/i, ''))
       .filter(Boolean),
+    bitwardenItem: env('WODIS_BITWARDEN_ITEM'),
+    bitwardenBin: env('WODIS_BITWARDEN_BIN') ?? 'bw',
+    bitwardenPasswordFile: env('WODIS_BITWARDEN_PASSWORD_FILE'),
+    credentialsCommand: env('WODIS_CREDENTIALS_COMMAND'),
+    otpCommand: env('WODIS_OTP_COMMAND'),
+    secretTimeoutMs: Number(env('WODIS_SECRET_TIMEOUT_SECONDS') ?? 30) * 1000,
+    // on by default as soon as a secret source exists; WODIS_AUTO_LOGIN=0 keeps the source for manual logins only
+    autoLogin: env('WODIS_AUTO_LOGIN') !== '0' && !!(env('WODIS_BITWARDEN_ITEM') || env('WODIS_CREDENTIALS_COMMAND')),
+    autoLoginBackoffMinutes: Number(env('WODIS_AUTO_LOGIN_BACKOFF_MINUTES') ?? 15),
   };
 }
 

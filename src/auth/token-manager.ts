@@ -13,6 +13,7 @@ import {
   type FlowResult,
   type TokenSet,
 } from './keycloak.js';
+import { SecretSource, totpSecondsLeft, type Credentials } from './secret-source.js';
 import type { SessionStore, StoredSession } from './session-store.js';
 
 export class NotLoggedInError extends Error {
@@ -40,6 +41,13 @@ export interface AuthStatus {
   pendingDatabaseOptions?: string[];
   sessionFile: string;
   encrypted: boolean;
+  /** Secret source for credentials/TOTP ("bitwarden" | "command"), if configured. */
+  secretSource?: string;
+  /** Fully automatic re-login is active. */
+  autoLogin: boolean;
+  /** Last automatic login failure (no secrets), and until when the next attempt waits. */
+  autoLoginError?: string;
+  autoLoginPausedUntil?: string;
 }
 
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -51,11 +59,16 @@ export class TokenManager {
   private flow?: KeycloakFlow;
   private lock: Promise<unknown> = Promise.resolve();
   private timer?: NodeJS.Timeout;
+  private autoLoginBlockedUntil = 0;
+  private autoLoginError?: string;
+  readonly secrets: SecretSource;
 
   constructor(
     readonly cfg: AppConfig,
     private readonly store: SessionStore,
-  ) {}
+  ) {
+    this.secrets = new SecretSource(cfg);
+  }
 
   async init(): Promise<void> {
     try {
@@ -89,11 +102,20 @@ export class TokenManager {
       pendingDatabaseOptions: pending?.waitingFor === 'database' ? pending.options.map((o) => o.replace(/^yuneo_database:/, '')) : undefined,
       sessionFile: this.store.file,
       encrypted: !!this.cfg.sessionKey,
+      secretSource: this.secrets.describe(),
+      autoLogin: this.cfg.autoLogin,
+      autoLoginError: this.autoLoginError,
+      autoLoginPausedUntil: this.autoLoginBlockedUntil > Date.now() ? new Date(this.autoLoginBlockedUntil).toISOString() : undefined,
     };
   }
 
   loginHelp(): string {
+    const auto = this.cfg.autoLogin
+      ? `Automatischer Login (${this.secrets.describe()}) ist fehlgeschlagen${this.autoLoginError ? `: ${this.autoLoginError.replace(/\.+$/, '')}` : ''}. ` +
+        'Nach Behebung "wodis_login" ohne Parameter aufrufen (startet den automatischen Login sofort). '
+      : '';
     return (
+      auto +
       'Nicht bei Wodis angemeldet. Anmelden mit: (a) Tool "wodis_login" (Benutzername + Passwort oder ' +
       'WODIS_USERNAME/WODIS_PASSWORD), danach "wodis_login_otp" mit dem 6-stelligen Code aus der Authenticator-App; ' +
       '(b) Tool "wodis_login_page" für eine lokale Login-Seite (Passwort geht nicht durch den Chat); ' +
@@ -116,7 +138,7 @@ export class TokenManager {
         await this.syncFromDisk();
         // another process may have refreshed meanwhile: use its token instead of spending ours
         if (this.accessValid() && (!force || this.session!.accessToken !== before)) return this.session!.accessToken;
-        if ((await this.tryRefresh()) || (await this.trySilent())) return this.session!.accessToken;
+        if ((await this.tryRefresh()) || (await this.trySilent()) || (await this.tryAutoLogin())) return this.session!.accessToken;
         throw new NotLoggedInError(this.loginHelp());
       });
     });
@@ -129,10 +151,17 @@ export class TokenManager {
   // ---- interactive login (tools, login page, CLI) ----------------------------
 
   async login(username?: string, password?: string): Promise<LoginStep> {
-    const u = username?.trim() || this.cfg.username;
-    const p = password || this.cfg.password;
+    let u = username?.trim() || this.cfg.username;
+    let p = password || this.cfg.password;
+    if ((!u || !p) && this.secrets.configured) {
+      const c = await this.secrets.credentials();
+      u ||= c.username;
+      p ||= c.password;
+    }
     if (!u || !p) {
-      throw new LoginError('Benutzername und Passwort fehlen (als Parameter oder über WODIS_USERNAME / WODIS_PASSWORD).');
+      throw new LoginError(
+        'Benutzername und Passwort fehlen (als Parameter, über WODIS_USERNAME / WODIS_PASSWORD oder eine Geheimnis-Quelle wie WODIS_BITWARDEN_ITEM).',
+      );
     }
     return this.serial(async () => {
       const flow = new KeycloakFlow(this.cfg);
@@ -153,6 +182,35 @@ export class TokenManager {
       const flow = this.requireFlow('database');
       return this.step(flow, () => flow.selectDatabase(db));
     });
+  }
+
+  /**
+   * Complete login without any user interaction: username, password and TOTP come from the secret
+   * source (WODIS_BITWARDEN_ITEM / WODIS_CREDENTIALS_COMMAND / WODIS_OTP_COMMAND). Explicit calls
+   * ignore the backoff of failed automatic attempts.
+   */
+  async autoLogin(): Promise<LoginStep> {
+    if (!this.secrets.configured) {
+      throw new LoginError('Keine Geheimnis-Quelle konfiguriert (WODIS_BITWARDEN_ITEM oder WODIS_CREDENTIALS_COMMAND).');
+    }
+    return this.serial(() =>
+      this.withFileLock(async () => {
+        try {
+          await this.runAutoLogin();
+          this.autoLoginError = undefined;
+          this.autoLoginBlockedUntil = 0;
+        } catch (e) {
+          this.noteAutoLoginFailure(e as Error);
+          throw e instanceof LoginError ? e : new LoginError((e as Error).message);
+        }
+        const auth = this.status();
+        return {
+          status: 'ok' as const,
+          message: `Automatisch angemeldet als ${auth.username ?? '?'} (Datenbank ${auth.database ?? '?'}). Die Sitzung wird automatisch verlängert.`,
+          auth,
+        };
+      }),
+    );
   }
 
   async logout(): Promise<void> {
@@ -184,16 +242,17 @@ export class TokenManager {
     if (this.timer) clearInterval(this.timer);
   }
 
-  async keepalive(): Promise<'refreshed' | 'fresh' | 'silent_relogin' | 'not_logged_in'> {
+  async keepalive(): Promise<'refreshed' | 'fresh' | 'silent_relogin' | 'auto_login' | 'not_logged_in'> {
     return this.serial(() =>
       this.withFileLock(async () => {
         await this.syncFromDisk();
-        if (!this.session) return 'not_logged_in';
+        if (!this.session) return (await this.tryAutoLogin()) ? 'auto_login' : 'not_logged_in';
         // another process refreshed recently: nothing to do
         const ageMin = (Date.now() - Date.parse(this.session.updatedAt)) / 60_000;
         if (this.accessValid() && this.session.refreshToken && ageMin < Math.max(5, this.cfg.keepaliveMinutes) / 2) return 'fresh';
         if (await this.tryRefresh()) return 'refreshed';
         if (await this.trySilent()) return 'silent_relogin';
+        if (await this.tryAutoLogin()) return 'auto_login';
         return 'not_logged_in';
       }),
     );
@@ -331,6 +390,77 @@ export class TokenManager {
       log('silent re-login failed:', (e as Error).message);
     }
     return false;
+  }
+
+  /** Automatic login as last resort; failures pause further automatic attempts (account lockout). */
+  private async tryAutoLogin(): Promise<boolean> {
+    if (!this.cfg.autoLogin || Date.now() < this.autoLoginBlockedUntil) return false;
+    try {
+      await this.runAutoLogin();
+      this.autoLoginError = undefined;
+      log('automatic login with secret source succeeded');
+      return true;
+    } catch (e) {
+      this.noteAutoLoginFailure(e as Error);
+      return false;
+    }
+  }
+
+  private noteAutoLoginFailure(e: Error): void {
+    const minutes = Number.isFinite(this.cfg.autoLoginBackoffMinutes) ? Math.max(1, this.cfg.autoLoginBackoffMinutes) : 15;
+    this.autoLoginBlockedUntil = Date.now() + minutes * 60_000;
+    this.autoLoginError = e.message;
+    log(`automatic login failed, next automatic attempt in ${minutes} min:`, e.message);
+  }
+
+  /** Drives the whole Keycloak flow with values from the secret source. Caller holds the file lock. */
+  private async runAutoLogin(): Promise<void> {
+    let creds: Credentials | undefined = await this.secrets.credentials();
+    if (!creds.username || !creds.password) {
+      throw new LoginError('Die Geheimnis-Quelle liefert keinen Benutzernamen und/oder kein Passwort.');
+    }
+    const cfg = { ...this.cfg, database: this.cfg.database ?? creds.database };
+    const flow = new KeycloakFlow(cfg);
+    let r = await flow.start({ username: creds.username, password: creds.password });
+    let lastCode: string | undefined;
+    let otpAttempts = 0;
+    try {
+      for (let i = 0; i < 8; i++) {
+        switch (r.kind) {
+          case 'done':
+            await this.apply(r.tokens, flow.jar, true);
+            return;
+          case 'need_credentials':
+            throw new LoginError(`Anmeldung abgelehnt (Benutzername/Passwort aus der Geheimnis-Quelle prüfen)${r.message ? `: ${r.message}` : ''}.`);
+          case 'need_otp': {
+            if (++otpAttempts > 2) throw new LoginError(`TOTP-Code wurde abgelehnt${r.message ? `: ${r.message}` : ''}.`);
+            // a code is accepted only once per window, and one about to expire may arrive too late
+            if (otpAttempts > 1 || totpSecondsLeft() < 3) await new Promise((res) => setTimeout(res, (totpSecondsLeft() + 1) * 1000));
+            let code = await this.secrets.otp(creds);
+            if (!code) {
+              throw new LoginError('Die Geheimnis-Quelle liefert keinen TOTP-Code (TOTP-Secret im Eintrag hinterlegen oder WODIS_OTP_COMMAND setzen).');
+            }
+            if (code === lastCode) {
+              await new Promise((res) => setTimeout(res, (totpSecondsLeft() + 1) * 1000));
+              code = (await this.secrets.otp(creds)) ?? code;
+            }
+            lastCode = code;
+            r = await flow.submitOtp(code);
+            break;
+          }
+          case 'need_database': {
+            if (r.options.length !== 1) {
+              throw new LoginError(`Mehrere Datenbanken verfügbar (${r.options.join(', ')}): WODIS_DATABASE setzen.`);
+            }
+            r = await flow.selectDatabase(r.options[0]);
+            break;
+          }
+        }
+      }
+      throw new LoginError('Automatischer Login nicht abgeschlossen (unerwarteter Ablauf).');
+    } finally {
+      creds = undefined;
+    }
   }
 
   private async apply(t: TokenSet, jar?: CookieJar, freshLogin = false): Promise<void> {

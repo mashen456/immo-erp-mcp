@@ -3,6 +3,25 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.5.0
+
+* Neu: **Automatischer Login mit Passwort-Manager.** Benutzername, Passwort, TOTP-Code und optional
+  `WODIS_SESSION_KEY` kommen aus einer Geheimnis-Quelle statt aus dem Chat oder der Konfiguration. Der
+  Server meldet sich damit auch nach Ablauf der 5-Tage-SSO-Sitzung selbst neu an (beim Start, bei jeder
+  Abfrage und im Keepalive, nach Refresh und stiller Neuanmeldung).
+* Quellen: `WODIS_BITWARDEN_ITEM` (Bitwarden/Vaultwarden über die `bw`-CLI, Entsperren per `BW_SESSION`,
+  `WODIS_BITWARDEN_PASSWORD_FILE` oder `BW_PASSWORD`), `WODIS_CREDENTIALS_COMMAND` (beliebiger Befehl, JSON
+  oder `KEY=VALUE`) und `WODIS_OTP_COMMAND`.
+* TOTP nach RFC 6238 im Server (Base32-Seed oder `otpauth://`-URI). Der Code wird erst im Moment des
+  Logins berechnet. Ein Code, der gleich abläuft oder schon benutzt wurde, wird durch den nächsten ersetzt.
+* Schutz vor Kontosperre: Nach einem fehlgeschlagenen automatischen Login pausiert der Server
+  (`WODIS_AUTO_LOGIN_BACKOFF_MINUTES`, Standard 15). `wodis_auth_status` zeigt `secretSource`,
+  `autoLogin`, `autoLoginError` und `autoLoginPausedUntil`.
+* `wodis_login` ohne Parameter und `wodis-mcp login` nutzen die Quelle (inkl. Code) ohne Rückfrage.
+  `wodis-mcp login --manual` erzwingt die Eingabe.
+* Neu: `npm test` mit Unit-Tests (u. a. RFC-6238-Testvektoren).
+* Ohne neue Variablen ändert sich nichts. Die bestehende Sitzung bleibt erhalten.
+
 ## 0.4.0
 
 * Neu (optional, schreibend): `wodis_create_kontakt` legt eine natürliche Person an. Der Ablauf ist aus

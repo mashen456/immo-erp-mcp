@@ -3,7 +3,7 @@
  * wodis-mcp – read-only MCP server for immo-erp.
  *
  *   wodis-mcp              start the MCP server (stdio)
- *   wodis-mcp login        interactive terminal login (username, password, TOTP)
+ *   wodis-mcp login        terminal login (username, password, TOTP); fully automatic with a secret source
  *   wodis-mcp login-page   serve the browser login page from the terminal, exit when logged in
  *   wodis-mcp status       show session status
  *   wodis-mcp keepalive    refresh once (for cron/launchd/systemd timers) – exit 1 if a login is needed
@@ -15,6 +15,7 @@ import { createInterface } from 'node:readline';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { LoginPage } from './auth/login-page.js';
+import { SecretSource } from './auth/secret-source.js';
 import { SessionStore } from './auth/session-store.js';
 import { TokenManager, type LoginStep } from './auth/token-manager.js';
 import { loadConfig, log } from './config.js';
@@ -24,7 +25,7 @@ import { checkForUpdates, commit, selfUpdate, version } from './update.js';
 const VERSION = version();
 
 const INSTRUCTIONS = `Read-only access to Aareon Wodis Yuneo (property management): Objekte (houses by street), Wirtschaftseinheiten, Einheiten (units), Mietverträge and Kontakte (tenants).
-Start with wodis_auth_status. If not logged in: call wodis_login (uses configured credentials if no parameters), then ask the user for the current 6-digit code from their authenticator app and call wodis_login_otp. If the user prefers not to share the password in chat, use wodis_login_page instead.
+Start with wodis_auth_status. If not logged in: call wodis_login without parameters. With a configured secret source (autoLogin: true in wodis_auth_status) that completes the whole login including the TOTP code by itself; never ask the user for password or code then. Otherwise ask the user for the current 6-digit code from their authenticator app and call wodis_login_otp. If the user prefers not to share the password in chat, use wodis_login_page instead.
 Typical path: wodis_search_objekte(strasse) -> wodis_get_objekt(id) -> wodis_get_einheit(id) -> wodis_get_mietvertrag(aktuellerMietvertrag.id) -> wodis_get_kontakt(hauptmieter.id).
 Rent account (Mietkonto, Kontobewegungen, Rückstand/Guthaben): wodis_get_mietkonto(mietvertragId). Saldo = Soll − Haben: positive = arrears, negative = tenant credit.
 Session: this server renews tokens by itself on start and on every call (refresh token, then silent re-login with stored SSO cookies, also after a reboot). Do NOT set up cron jobs, timers, scheduled tasks or daily checks to keep the session alive. Only after ssoSessionValidUntil (5 days after the TOTP login, see wodis_auth_status) is a new login with password + code needed; you may remind the user about 24 h before, when Wodis is used anyway.
@@ -33,6 +34,15 @@ Updates: wodis_server_info(checkForUpdates=true) lists new commits. Update with 
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
+  // the session key may live in the password manager as well (needed before session.json is read)
+  if (!cfg.sessionKey && new SecretSource(cfg).configured) {
+    try {
+      const key = (await new SecretSource(cfg).credentials()).sessionKey;
+      if (key) cfg.sessionKey = key;
+    } catch (e) {
+      log('secret source not available at startup:', (e as Error).message);
+    }
+  }
   const tm = new TokenManager(cfg, new SessionStore(cfg.home, cfg.sessionKey));
   await tm.init();
   const cmd = process.argv[2] ?? 'serve';
@@ -104,6 +114,12 @@ async function serve(tm: TokenManager): Promise<void> {
 // ---- terminal login ------------------------------------------------------------
 
 async function cliLogin(tm: TokenManager): Promise<void> {
+  if (tm.secrets.configured && !process.argv.includes('--manual')) {
+    const step = await tm.autoLogin();
+    console.error(step.message);
+    console.log(JSON.stringify(step.status === 'ok' ? step.auth : step, null, 2));
+    return;
+  }
   const username = tm.cfg.username ?? (await ask('Wodis-Benutzername / E-Mail: '));
   const password = tm.cfg.password ?? (await askHidden('Passwort: '));
   let step: LoginStep = await tm.login(username, password);
