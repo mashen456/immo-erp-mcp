@@ -282,7 +282,8 @@ export class TokenManager {
     try {
       r = await run();
     } catch (e) {
-      this.flow = undefined;
+      // keep a login that still waits for input (e.g. a mistyped code with 5 digits) – only drop real failures
+      if (!flow.waitingFor) this.flow = undefined;
       throw e;
     }
     switch (r.kind) {

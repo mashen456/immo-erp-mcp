@@ -14,6 +14,15 @@ import {
   type PagedResponse,
 } from './wodis/client.js';
 import { checkForUpdates, commit, repoRoot, selfUpdate, version } from './update.js';
+import {
+  createAktivitaet,
+  deleteAktivitaet,
+  describeTemplate,
+  getAktivitaet,
+  getAktivitaetTemplate,
+  listAktivitaetstypen,
+} from './wodis/aktivitaeten.js';
+import { archivUpload, listAktenMitArchiven } from './wodis/archiv.js';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
@@ -552,12 +561,9 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
       async (a) =>
         run(async () => {
           // 1) guard: only in explicitly allowed databases
+          const blocked = await writeBlocked();
+          if (blocked) return blocked;
           const st = await tm.currentStatus();
-          const db = (st.database ?? '').toLowerCase();
-          if (!db || !tm.cfg.writeDatabases.some((w) => w.toLowerCase() === db)) {
-            return `Nicht angelegt: Schreiben ist in der Datenbank "${st.database ?? 'unbekannt'}" nicht freigegeben ` +
-              `(WODIS_WRITE_DATABASES=${tm.cfg.writeDatabases.join(',') || '(leer)'}).`;
-          }
           // 2) duplicate check like the UI
           const dup = await client.checkKontaktDubletten(a.name, a.vorname);
           if (dup.page.items.length > 0 && !a.trotzDublette) {
@@ -591,5 +597,157 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
           };
         }),
     );
+  }
+
+  // ---- Aktivitäten & Archiv (read) ------------------------------------------------------
+
+  server.registerTool(
+    'wodis_list_aktivitaetstypen',
+    {
+      title: 'Wodis: Aktivitätsarten eines Mietvertrags',
+      description:
+        'Alle Aktivitätsarten, die an einem Mietvertrag angelegt werden können (z. B. Notiz, Gas-/Strom-/Wasserzählernummer, Aufgabe, ' +
+        'Beschwerde, Kündigung, Termin) mit Systemtyp, Pflicht-Merkmalen, erlaubten Werten und Zusatzfeldern. Nur lesend.',
+      inputSchema: { mietvertragId: z.string().describe('Mietvertrag-ID (GUID)') },
+      annotations: READ,
+    },
+    async ({ mietvertragId }) =>
+      run(async () => {
+        const types = await listAktivitaetstypen(client, mietvertragId);
+        return Promise.all(types.map(async (t) => describeTemplate(t, await getAktivitaetTemplate(client, t, mietvertragId))));
+      }),
+  );
+
+  server.registerTool(
+    'wodis_list_archive',
+    {
+      title: 'Wodis: Akten und Archive für Uploads',
+      description: 'Akten (z. B. Mieterakte, Technikakte) und ihre Archive (z. B. MI-Schriftverkehr, MI-Mietvertrag) für Uploads an Mietverträgen. Nur lesend.',
+      inputSchema: {},
+      annotations: READ,
+    },
+    async () => run(() => listAktenMitArchiven(client)),
+  );
+
+  // ---- Aktivitäten & Archiv (write, guarded) ------------------------------------------------
+
+  if (tm.cfg.allowWrite) {
+    server.registerTool(
+      'wodis_create_aktivitaet',
+      {
+        title: 'Wodis: Aktivität anlegen (schreibend)',
+        description:
+          'Legt eine Aktivität an einem Mietvertrag an – SCHREIBT in die Datenbank. Nur auf ausdrückliche Bitte und nach Bestätigung der Angaben. ' +
+          'Art und Merkmale vorher mit wodis_list_aktivitaetstypen prüfen. Beispiele: Zählernummer → Art "GaszählerNummer", text = Zählernummer; ' +
+          'Aufgabe → beginn/faellig (YYYY-MM-DD); Termin → start/ende (YYYY-MM-DDTHH:mm), ort. Verweise, Bearbeiter und vorbelegte Merkmale ' +
+          'kommen aus der Vorlage der Art, wie in der Oberfläche.',
+        inputSchema: {
+          mietvertragId: z.string(),
+          aktivitaetstyp: z.string().describe('Name (z. B. "StromzählerNummer", "Aufgabe", "Termin") oder ID der Aktivitätsart'),
+          bezeichnung: z.string().min(1).describe('Titel der Aktivität'),
+          text: z.string().min(1).describe('Notiztext (z. B. die Zählernummer)'),
+          beschreibung: z.string().optional().describe('Nur bei Arten mit beschreibungMoeglich=true'),
+          merkmale: z.record(z.string(), z.string()).optional().describe('Merkmal-Name → Wert, z. B. {"Aufgabenstatus": "In Bearbeitung"}'),
+          beginn: z.string().optional().describe('Aufgabe: Beginn YYYY-MM-DD (Standard laut Vorlage: heute)'),
+          faellig: z.string().optional().describe('Aufgabe: fällig YYYY-MM-DD (Standard laut Vorlage: +7 Tage)'),
+          start: z.string().optional().describe('Termin: Start YYYY-MM-DDTHH:mm (Ortszeit)'),
+          ende: z.string().optional().describe('Termin: Ende YYYY-MM-DDTHH:mm'),
+          ort: z.string().optional().describe('Termin: Ort'),
+          confirm: z.literal(true).describe('Muss true sein – der Benutzer hat das Anlegen bestätigt'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      async (a) =>
+        run(async () => {
+          const blocked = await writeBlocked();
+          if (blocked) return blocked;
+          const r = await createAktivitaet(client, a);
+          return { angelegt: true, ...r, hinweis: 'Löschen bei Bedarf mit wodis_delete_aktivitaet(id).' };
+        }),
+    );
+
+    server.registerTool(
+      'wodis_delete_aktivitaet',
+      {
+        title: 'Wodis: Aktivität löschen (schreibend)',
+        description:
+          'Löscht EINE Aktivität (Notiz/Aufgabe/Termin) per ID – nur auf ausdrückliche Bitte des Benutzers, z. B. für eine versehentlich oder zum ' +
+          'Test angelegte Aktivität. Zeigt ohne confirm nur an, was gelöscht würde.',
+        inputSchema: {
+          aktivitaetId: z.string().describe('ID der Aktivität (z. B. Rückgabe von wodis_create_aktivitaet)'),
+          confirm: z.boolean().optional().describe('true = wirklich löschen; ohne: nur Vorschau'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      },
+      async ({ aktivitaetId, confirm }) =>
+        run(async () => {
+          const blocked = await writeBlocked();
+          if (blocked) return blocked;
+          const akt = await getAktivitaet(client, aktivitaetId);
+          const info = {
+            id: aktivitaetId,
+            systemtyp: akt.systemtyp,
+            bezeichnung: akt.data.bezeichnung,
+            art: (akt.data.aktivitaetstyp as { bezeichnung?: string } | undefined)?.bezeichnung,
+            erfasst: akt.data.erfasst,
+          };
+          if (!confirm) return { geloescht: false, vorschau: info, hinweis: 'Zum Löschen mit confirm=true erneut aufrufen (nach Rückfrage beim Benutzer).' };
+          await deleteAktivitaet(client, aktivitaetId);
+          return { geloescht: true, ...info };
+        }),
+    );
+
+    server.registerTool(
+      'wodis_archiv_upload',
+      {
+        title: 'Wodis: Datei in Akte hochladen (schreibend)',
+        description:
+          'Lädt eine Datei in die Akte eines Mietvertrags hoch (z. B. Mieterakte → MI-Schriftverkehr) – SCHREIBT ins Archiv. Archivierte Dokumente ' +
+          'sind ggf. revisionssicher und nicht löschbar: nur auf ausdrückliche Bitte und nach Bestätigung von Datei, Akte, Archiv und Bezeichnung. ' +
+          'Akten/Archive siehe wodis_list_archive. Die Indexwerte (Vertrag, Objekt, Mieter …) kommen aus der Vorlage, wie in der Oberfläche. ' +
+          'Datei entweder als lokaler Pfad (Rechner des MCP-Servers) oder als base64 mit Dateiname; max. 25 MB.',
+        inputSchema: {
+          mietvertragId: z.string(),
+          akte: z.string().describe('z. B. "Mieterakte"'),
+          archiv: z.string().describe('z. B. "MI-Schriftverkehr", "MI-Mietvertrag"'),
+          bezeichnung: z.string().min(1).describe('Dokumentbezeichnung, z. B. "Wohnungsübergabeprotokoll"'),
+          belegdatum: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('YYYY-MM-DD, Standard heute'),
+          dateipfad: z.string().optional().describe('Lokaler Dateipfad'),
+          dateiname: z.string().optional().describe('Dateiname bei base64-Upload, z. B. "protokoll.pdf"'),
+          dateiBase64: z.string().optional().describe('Dateiinhalt base64-kodiert (statt dateipfad)'),
+          confirm: z.literal(true).describe('Muss true sein – der Benutzer hat den Upload bestätigt'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      async (a) =>
+        run(async () => {
+          const blocked = await writeBlocked();
+          if (blocked) return blocked;
+          if (!a.dateipfad === !a.dateiBase64) throw new Error('Genau eines angeben: dateipfad ODER dateiBase64 (+ dateiname).');
+          if (a.dateiBase64 && !a.dateiname) throw new Error('Bei dateiBase64 ist dateiname Pflicht.');
+          const r = await archivUpload(client, {
+            mietvertragId: a.mietvertragId,
+            akte: a.akte,
+            archiv: a.archiv,
+            bezeichnung: a.bezeichnung,
+            belegdatum: a.belegdatum,
+            datei: a.dateipfad ? { pfad: a.dateipfad } : { name: a.dateiname!, base64: a.dateiBase64! },
+          });
+          return { hochgeladen: true, ...r };
+        }),
+    );
+  }
+
+  /** Shared write guard: writes only into databases explicitly listed in WODIS_WRITE_DATABASES. */
+  async function writeBlocked(): Promise<string | undefined> {
+    const st = await tm.currentStatus();
+    const db = (st.database ?? '').toLowerCase();
+    if (!db || !tm.cfg.writeDatabases.some((w) => w.toLowerCase() === db)) {
+      return (
+        `Nicht ausgeführt: Schreiben ist in der Datenbank "${st.database ?? 'unbekannt'}" nicht freigegeben ` +
+        `(WODIS_WRITE_DATABASES=${tm.cfg.writeDatabases.join(',') || '(leer)'}).`
+      );
+    }
+    return undefined;
   }
 }

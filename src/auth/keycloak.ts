@@ -88,6 +88,12 @@ export class KeycloakFlow {
   private pendingKind?: 'otp' | 'database';
   private databaseOptions: string[] = [];
   private submitted = { username: 0, password: 0, otp: 0, database: 0, hidden: 0 };
+  /** URL of the initial authorize request, kept to restart the flow after a rejected/expired TOTP code. */
+  private startUrl?: string;
+  /** How often the flow was resumed after Keycloak restarted it following a TOTP submission. */
+  private restarts = 0;
+  private restartNote?: string;
+  static readonly MAX_RESTARTS = 2;
 
   constructor(
     private readonly cfg: AppConfig,
@@ -127,7 +133,27 @@ export class KeycloakFlow {
     });
     // Like the SPA: no login_hint – the username is posted on the global realm's first page (home realm discovery).
     if (this.cfg.idpHint) q.set('kc_idp_hint', this.cfg.idpHint);
-    return this.drive(`${this.realmUrl}/protocol/openid-connect/auth?${q}`);
+    this.startUrl = `${this.realmUrl}/protocol/openid-connect/auth?${q}`;
+    return this.drive(this.startUrl);
+  }
+
+  /**
+   * After a TOTP submission Keycloak may throw the user back (code expired/rejected → login restarted, or an
+   * "expired" error page). The browser user would just log in again and type the CURRENT code; we do the same
+   * transparently: re-post username/password (still in memory while the login is pending) and stop at the
+   * code page again. Re-posting the correct password is no failed attempt. Limited to MAX_RESTARTS.
+   */
+  private canResumeAfterOtp(): boolean {
+    return this.submitted.otp > 0 && !!this.password && !!this.username && this.restarts < KeycloakFlow.MAX_RESTARTS;
+  }
+
+  private markResume(why: string): void {
+    this.restarts++;
+    this.submitted.username = 0;
+    this.submitted.password = 0;
+    this.submitted.hidden = 0;
+    this.restartNote = `${why} Bitte den aktuell angezeigten Code aus der Authenticator-App eingeben.`;
+    if (this.cfg.debug) log('login resumed after TOTP step', JSON.stringify({ restarts: this.restarts, why }));
   }
 
   async submitOtp(code: string): Promise<FlowResult> {
@@ -220,6 +246,11 @@ export class KeycloakFlow {
     }
 
     const form = this.pickForm(forms);
+    if (!form && this.canResumeAfterOtp() && this.startUrl) {
+      // e.g. "Seite abgelaufen" after a slow code entry: start a fresh authorize request (same PKCE/state)
+      this.markResume(`Keycloak hat den Login nach dem Code beendet${errorText ? ` („${errorText}“)` : ''}.`);
+      return this.drive(this.startUrl);
+    }
     if (!form) {
       throw new LoginError(
         `Keycloak-Fehlerseite "${page.title}"${errorText ? `: ${errorText}` : ''} (bei ${redactUrl(page.url)}). ` +
@@ -234,12 +265,18 @@ export class KeycloakFlow {
       this.pendingPage = page;
       this.pendingForm = form;
       this.pendingKind = 'otp';
-      const msg = this.submitted.otp > 0 ? errorText ?? 'Der Code wurde nicht akzeptiert. Bitte neuen Code eingeben.' : undefined;
+      const msg =
+        this.restartNote ??
+        (this.submitted.otp > 0 ? `${errorText ? `${errorText} ` : ''}Der Code wurde nicht akzeptiert – bitte den aktuellen Code eingeben.` : undefined);
+      this.restartNote = undefined;
       return { kind: 'need_otp', message: msg };
     }
 
     // 3) username + password
     if (has('password')) {
+      if (this.submitted.password > 0 && this.submitted.otp > 0 && this.canResumeAfterOtp()) {
+        this.markResume(`Der Code wurde nicht akzeptiert oder war abgelaufen${errorText ? ` („${errorText}“)` : ''}.`);
+      }
       if (this.submitted.password > 0) throw new LoginError(errorText ?? 'Benutzername oder Passwort wurden nicht akzeptiert.');
       if (!this.password || !(this.username || this.prefilled(form, 'username'))) {
         return { kind: 'need_credentials', message: errorText };
@@ -255,6 +292,9 @@ export class KeycloakFlow {
 
     // 4) username only (home realm discovery)
     if (has('username')) {
+      if (this.submitted.username > 0 && this.submitted.otp > 0 && this.canResumeAfterOtp()) {
+        this.markResume(`Der Login wurde nach dem Code neu gestartet${errorText ? ` („${errorText}“)` : ''}.`);
+      }
       if (this.submitted.username > 1) throw new LoginError(errorText ?? 'Der Benutzername wurde nicht akzeptiert.');
       if (!this.username) return { kind: 'need_credentials', message: errorText };
       // browser sends: username, rememberMe=on

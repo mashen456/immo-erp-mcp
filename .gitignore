@@ -23,3 +23,6 @@ capture/
 scripts/aareon_objekte_search/
 # capture output of the contact-create run (contains the id/number of a real test record)
 scripts/kontakt_create_client/
+
+# raw request captures (real tenant/document data) – local only, never commit
+captures/

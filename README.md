@@ -199,6 +199,11 @@ gebraucht.
 | `wodis_list_mandanten` | Mandanten |
 | `wodis_check_kontakt_dubletten` | Dubletten-Prüfung wie vor dem Anlegen (nur lesend) |
 | `wodis_create_kontakt` | **Schreibend**, nur mit Freigabe: Kontakt (natürliche Person) anlegen |
+| `wodis_list_aktivitaetstypen` | Aktivitätsarten eines Mietvertrags mit Systemtyp, Merkmalen (Pflicht, Auswahlwerte, Vorbelegung) und Zusatzfeldern |
+| `wodis_list_archive` | Akten (Mieterakte, Technikakte …) mit ihren Archiven für Uploads |
+| `wodis_create_aktivitaet` | **Schreibend**, nur mit Freigabe: Aktivität an einem Mietvertrag anlegen (Notiz/Zählernummer, Aufgabe, Termin …) |
+| `wodis_delete_aktivitaet` | **Schreibend**, nur mit Freigabe: eine Aktivität per ID löschen (ohne `confirm` nur Vorschau) |
+| `wodis_archiv_upload` | **Schreibend**, nur mit Freigabe: Datei in die Akte eines Mietvertrags hochladen |
 
 Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wodis_get_einheit` →
 `wodis_get_mietvertrag` → `wodis_get_kontakt`, für Zahlungen und Rückstände `wodis_get_mietkonto`.
@@ -252,8 +257,40 @@ Legt eine natürliche Person an, genau wie die Oberfläche unter *Kontakte → N
    Briefanrede.
 
 Parameter: `anrede` (`Herr`, `Frau`, `Leer`, `DamenUndHerren`, `Familie`, `Eheleute`, `WG`, `HerrUndFrau`),
-`name`, optional `vorname` und `titel`, außerdem `confirm: true` als Pflicht. Löschen kann der Server
-bewusst nicht.
+`name`, optional `vorname` und `titel`, außerdem `confirm: true` als Pflicht. Kontakte löschen kann der
+Server bewusst nicht.
+
+### `wodis_create_aktivitaet` / `wodis_delete_aktivitaet`
+
+Aktivitäten an einem Mietvertrag, aufgezeichnet für alle drei Systemtypen der 13 Aktivitätsarten:
+
+| Systemtyp | Arten (Beispiele) | Zusatzfelder |
+|---|---|---|
+| Notiz | Notiz, Gas-/Strom-/Kalt-/WarmWasserzählerNummer | (Beschreibung bei den Zählerarten) |
+| Aufgabe | Aufgabe, Beschwerde, Kündigung durch Mieter/Wohnungsunternehmen, Telefonprotokoll, Interessenten Unterlagen | `beginn`, `faellig` (YYYY-MM-DD) |
+| Termin | Termin, Besichtigungstermin | `start`, `ende` (YYYY-MM-DDTHH:mm), `ort` |
+
+Ablauf wie in der Oberfläche: Vorlage der Art laden (`GET …/elemente-{systemtyp}-template/{typId}`), Text anlegen
+(`POST /office/private/formatiertetexte`), Aktivität anlegen (`POST …/elemente-{notiz|aufgabe|termin}`). Verweise
+(Mietvertrag, WE, Objekt, Einheit, Geschäftspartner), Standard-Bearbeiter und vorbelegte Merkmale kommen aus der
+Vorlage. Merkmale werden per Name gesetzt (`{"Aufgabenstatus": "In Bearbeitung"}`). Auswahlwerte und Pflicht-Merkmale
+werden vor dem ersten Schreibzugriff geprüft. Die Anfragen sind gegen die Aufzeichnungen geprüft und stimmen Feld für
+Feld überein. Löschen: `DELETE /kommunikation/private/kommunikationselemente/{id}`. Ohne `confirm: true` zeigt
+`wodis_delete_aktivitaet` nur an, was gelöscht würde.
+
+### `wodis_archiv_upload`
+
+Lädt eine Datei in eine Akte des Mietvertrags (z. B. **Mieterakte → MI-Schriftverkehr**). Ablauf wie in der
+Oberfläche: Archiv-Vorlage laden (`GET /archivierung/private/archive/{archivId}/dokumente-template`) mit
+den bereits ausgefüllten Indexwerten (Vertrag, Objekt, Mieter …), Datei hochladen (`POST /archivierung/private/dateien`,
+Multipart) und Dokument anlegen (`POST /archivierung/private/dokumente`). Die Datei kommt als lokaler Pfad oder
+base64 mit Dateiname (max. 25 MB; PDF, Bilder, Office, txt/csv, msg/eml).
+
+> ⚠️ Archivierte Dokumente können revisionssicher sein und lassen sich dann nicht mehr löschen. Nur echte
+> Dokumente hochladen und Datei, Akte, Archiv und Bezeichnung vorher bestätigen lassen.
+
+Alle Schreibwerkzeuge prüfen zuerst `WODIS_ALLOW_WRITE`/`WODIS_WRITE_DATABASES` und wiederholen schreibende Anfragen
+bei Serverfehlern nie automatisch. Bisher sind sie nur für **Mietverträge** aufgezeichnet und freigegeben.
 
 ## Sicherheit
 

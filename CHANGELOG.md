@@ -3,6 +3,19 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.6.0
+
+* Neu (schreibend, nur mit Freigabe): `wodis_create_aktivitaet`, `wodis_delete_aktivitaet` und `wodis_archiv_upload`.
+  Die Abläufe sind aus der Oberfläche aufgezeichnet: Aktivitäten für alle drei Systemtypen (Notiz, Aufgabe, Termin),
+  Upload in die Mieterakte. Die Anfragen stimmen Feld für Feld mit den Aufzeichnungen überein (offline geprüft).
+* Neu (lesend): `wodis_list_aktivitaetstypen` (13 Arten mit Merkmalen) und `wodis_list_archive` (Akten/Archive).
+* Login: Ein abgelaufener oder abgelehnter TOTP-Code erzwingt keinen Neustart mehr. Bleibt Keycloak auf der Code-Seite,
+  wird einfach der aktuelle Code eingegeben. Springt Keycloak zur Passwort- oder Benutzerseite zurück oder zeigt
+  „Seite abgelaufen“, setzt der Server den Login selbst fort (höchstens 2-mal) und fragt wieder nach dem Code. Ein
+  vertippter Code (falsche Länge) beendet den Login nicht mehr.
+* Client: Multipart-Upload und DELETE, beide ohne automatische Wiederholung bei Serverfehlern.
+* Tests: 6 neue Offline-Tests für den Login inkl. Code-Wiederholung (`npm test`, jetzt 25).
+
 ## 0.5.2
 
 * Neu: Das Bitwarden-Master-Passwort wird standardmäßig in `<WODIS_MCP_HOME>/bw-master` gesucht

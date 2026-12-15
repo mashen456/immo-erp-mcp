@@ -923,6 +923,62 @@ export class WodisYuneoClient {
     }
   }
 
+  /**
+   * Multipart upload (captured: POST /archivierung/private/dateien, one part whose field name AND filename
+   * are the file name). Same retry rules as postCreate: no automatic retry except a single one on 401/403.
+   */
+  async postMultipart<T>(path: string, fileName: string, contentType: string, data: Uint8Array): Promise<T> {
+    let bearer = this.tokenProvider ? await this.tokenProvider(false) : (await this.ensureFreshToken(), this.accessToken);
+    const url = this.buildUrl(path);
+    for (let attempt = 0; ; attempt++) {
+      const form = new FormData();
+      form.append(fileName, new Blob([new Uint8Array(data)], { type: contentType }), fileName);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json, text/plain, */*',
+          authorization: `Bearer ${bearer}`,
+          locale_id: this.locale,
+          origin: this.baseUrl,
+          referer: `${this.baseUrl}/${this.locale}/cockpit`,
+        },
+        body: form,
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 120_000)),
+      });
+      if ((res.status === 401 || res.status === 403) && attempt === 0 && this.tokenProvider) {
+        bearer = await this.tokenProvider(true);
+        continue;
+      }
+      const text = await res.text();
+      if (!res.ok) throw new WodisApiError(res.status, url, text);
+      return (text ? JSON.parse(text) : undefined) as T;
+    }
+  }
+
+  /** Low-level DELETE (captured without If-Match). No automatic retry except a single one on 401/403. */
+  async deleteResource(path: string): Promise<number> {
+    let bearer = this.tokenProvider ? await this.tokenProvider(false) : (await this.ensureFreshToken(), this.accessToken);
+    const url = this.buildUrl(path);
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(url, {
+        method: 'DELETE',
+        headers: {
+          accept: 'application/json, text/plain, */*',
+          authorization: `Bearer ${bearer}`,
+          locale_id: this.locale,
+          origin: this.baseUrl,
+        },
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if ((res.status === 401 || res.status === 403) && attempt === 0 && this.tokenProvider) {
+        bearer = await this.tokenProvider(true);
+        continue;
+      }
+      if (!res.ok) throw new WodisApiError(res.status, url, await res.text());
+      return res.status;
+    }
+  }
+
   /** Low-level GET. */
   async get<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
     let bearer = this.tokenProvider ? await this.tokenProvider(false) : (await this.ensureFreshToken(), this.accessToken);
