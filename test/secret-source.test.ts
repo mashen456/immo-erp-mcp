@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { parseCredentials, SecretSource, SecretSourceError, totp } from '../src/auth/secret-source.js';
@@ -55,6 +58,15 @@ test('config: autoLogin is on with a source and can be switched off', () => {
   assert.equal(withEnv({ WODIS_CREDENTIALS_COMMAND: undefined, WODIS_BITWARDEN_ITEM: undefined }, loadConfig).autoLogin, false);
   assert.equal(withEnv({ WODIS_CREDENTIALS_COMMAND: 'true', WODIS_AUTO_LOGIN: undefined }, loadConfig).autoLogin, true);
   assert.equal(withEnv({ WODIS_CREDENTIALS_COMMAND: 'true', WODIS_AUTO_LOGIN: '0' }, loadConfig).autoLogin, false);
+});
+
+test('config: bw-master in WODIS_MCP_HOME is the default password file', () => {
+  const home = mkdtempSync(join(tmpdir(), 'wodis-home-'));
+  const vars = { WODIS_MCP_HOME: home, WODIS_BITWARDEN_PASSWORD_FILE: undefined };
+  assert.equal(withEnv(vars, loadConfig).bitwardenPasswordFile, undefined);
+  writeFileSync(join(home, 'bw-master'), 'x', { mode: 0o600 });
+  assert.equal(withEnv(vars, loadConfig).bitwardenPasswordFile, join(home, 'bw-master'));
+  assert.equal(withEnv({ ...vars, WODIS_BITWARDEN_PASSWORD_FILE: '/explicit' }, loadConfig).bitwardenPasswordFile, '/explicit');
 });
 
 test('SecretSource: credentials and OTP via commands', async () => {
