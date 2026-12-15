@@ -221,7 +221,8 @@ export function buildAktivitaetBody(
     istErinnerung: false,
     beschreibung: textIds.beschreibung ? { formatierterTextId: textIds.beschreibung } : null,
   };
-  if (typ.systemtyp === 'Notiz') body.alsWichtigAnzeigen = input.alsWichtigAnzeigen ?? true;
+  // "Wichtige Informationen": default comes from the type's template (plain "Notiz" = false, Zähler-Arten = true)
+  if (typ.systemtyp === 'Notiz') body.alsWichtigAnzeigen = input.alsWichtigAnzeigen ?? (tpl.alsWichtigAnzeigen as boolean | undefined) ?? false;
   if (typ.systemtyp === 'Termin') {
     if (!input.start) throw new Error('Für einen Termin ist "start" Pflicht (YYYY-MM-DDTHH:mm).');
     body.erinnerungVorStart = null;

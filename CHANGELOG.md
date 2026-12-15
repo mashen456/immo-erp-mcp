@@ -9,6 +9,9 @@ sofern ein Eintrag nichts anderes sagt.
   Die Abläufe sind aus der Oberfläche aufgezeichnet: Aktivitäten für alle drei Systemtypen (Notiz, Aufgabe, Termin),
   Upload in die Mieterakte. Die Anfragen stimmen Feld für Feld mit den Aufzeichnungen überein (offline geprüft).
 * Neu (lesend): `wodis_list_aktivitaetstypen` (13 Arten mit Merkmalen) und `wodis_list_archive` (Akten/Archive).
+* „Wichtige Informationen“: Notiz-Arten übernehmen `alsWichtigAnzeigen` aus der Vorlage (Notiz: nein, Zählernummern: ja).
+  Mit dem Parameter `alsWichtigAnzeigen` lässt es sich bewusst setzen. Live geprüft: Die Einträge erscheinen in der
+  Oberfläche unter „Wichtige Informationen“ bzw. „Aktuell“.
 * Login: Ein abgelaufener oder abgelehnter TOTP-Code erzwingt keinen Neustart mehr. Bleibt Keycloak auf der Code-Seite,
   wird einfach der aktuelle Code eingegeben. Springt Keycloak zur Passwort- oder Benutzerseite zurück oder zeigt
   „Seite abgelaufen“, setzt der Server den Login selbst fort (höchstens 2-mal) und fragt wieder nach dem Code. Ein

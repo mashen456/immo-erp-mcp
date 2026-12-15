@@ -653,6 +653,10 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
           start: z.string().optional().describe('Termin: Start YYYY-MM-DDTHH:mm (Ortszeit)'),
           ende: z.string().optional().describe('Termin: Ende YYYY-MM-DDTHH:mm'),
           ort: z.string().optional().describe('Termin: Ort'),
+          alsWichtigAnzeigen: z
+            .boolean()
+            .optional()
+            .describe('Nur Notiz-Arten: true = unter "Wichtige Informationen" anzeigen. Standard laut Vorlage (Notiz: nein, Zählernummern: ja)'),
           confirm: z.literal(true).describe('Muss true sein – der Benutzer hat das Anlegen bestätigt'),
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
