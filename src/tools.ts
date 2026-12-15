@@ -22,7 +22,7 @@ import {
   getAktivitaetTemplate,
   listAktivitaetstypen,
 } from './wodis/aktivitaeten.js';
-import { archivUpload, listAktenMitArchiven } from './wodis/archiv.js';
+import { archivUpload, darfLoeschen, deleteDokument, getDokument, listAktenMitArchiven, listDokumente } from './wodis/archiv.js';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
@@ -629,6 +629,31 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
     async () => run(() => listAktenMitArchiven(client)),
   );
 
+  server.registerTool(
+    'wodis_list_dokumente',
+    {
+      title: 'Wodis: Dokumente eines Mietvertrags',
+      description: 'Archivdokumente eines Mietvertrags je Akte (Nummer, Bezeichnung, Archiv, Erfassungsdatum, ID). Optional nur eine Akte, z. B. "Mieterakte". Nur lesend.',
+      inputSchema: { mietvertragId: z.string(), akte: z.string().optional() },
+      annotations: READ,
+    },
+    async ({ mietvertragId, akte }) =>
+      run(async () =>
+        (await listDokumente(client, mietvertragId, akte)).map((g) => ({
+          akte: g.akte,
+          anzahl: g.anzahl,
+          dokumente: g.dokumente.map((d) => ({
+            id: d.id,
+            nummer: d.nummer,
+            bezeichnung: d.bezeichnung,
+            archiv: d.archiv?.bezeichnung,
+            erfasst: d.erfassungsdatum,
+            status: d.archivierungStatus,
+          })),
+        })),
+      ),
+  );
+
   // ---- Aktivitäten & Archiv (write, guarded) ------------------------------------------------
 
   if (tm.cfg.allowWrite) {
@@ -738,6 +763,43 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
             datei: a.dateipfad ? { pfad: a.dateipfad } : { name: a.dateiname!, base64: a.dateiBase64! },
           });
           return { hochgeladen: true, ...r };
+        }),
+    );
+  }
+
+  if (tm.cfg.allowWrite) {
+    server.registerTool(
+      'wodis_delete_dokument',
+      {
+        title: 'Wodis: Archivdokument löschen (schreibend)',
+        description:
+          'Löscht EIN Archivdokument per ID – endgültig, nur auf ausdrückliche Bitte des Benutzers (z. B. Testdokument oder versehentlicher Upload). ' +
+          'Ohne confirm nur Vorschau (Nummer, Bezeichnung, Archiv, Aufbewahrung, Löschrecht). IDs liefert wodis_list_dokumente bzw. wodis_archiv_upload.',
+        inputSchema: {
+          dokumentId: z.string(),
+          confirm: z.boolean().optional().describe('true = wirklich löschen; ohne: nur Vorschau'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      },
+      async ({ dokumentId, confirm }) =>
+        run(async () => {
+          const blocked = await writeBlocked();
+          if (blocked) return blocked;
+          const d = await getDokument(client, dokumentId);
+          const info = {
+            id: dokumentId,
+            nummer: d.nummer,
+            bezeichnung: d.bezeichnung,
+            archiv: d.archiv?.bezeichnung,
+            akten: d.suchkategorien?.map((s) => s.bezeichnung),
+            belegdatum: d.belegdatum,
+            aufbewahrungBis: d.aufbewahrungBis,
+            loeschrecht: darfLoeschen(d),
+          };
+          if (!info.loeschrecht) return { geloescht: false, vorschau: info, grund: 'Kein Recht Archivierung.Dokument.Loeschen für dieses Dokument.' };
+          if (!confirm) return { geloescht: false, vorschau: info, hinweis: 'Zum Löschen mit confirm=true erneut aufrufen (nach Rückfrage beim Benutzer). Löschen ist endgültig.' };
+          await deleteDokument(client, dokumentId);
+          return { geloescht: true, ...info };
         }),
     );
   }

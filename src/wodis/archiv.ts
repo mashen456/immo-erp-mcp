@@ -161,6 +161,81 @@ export async function prepareArchivUpload(c: WodisYuneoClient, input: ArchivUplo
   return { akte, archiv, tpl, file, contentType, belegdatum };
 }
 
+// ---- list / read / delete (captured 2026-12-15) --------------------------------------------
+
+export interface DokumentSummary {
+  id: string;
+  nummer: number;
+  bezeichnung: string;
+  archiv?: Compact;
+  erfassungsdatum?: string;
+  suchkategorien?: Compact[];
+  archivierungStatus?: string;
+  rechteSet?: { rechte?: { kennung: string }[] };
+  [k: string]: unknown;
+}
+
+interface Page<T> {
+  page: { items: T[]; currentNumber?: number; totalCount?: number; totalItemsCount?: number };
+}
+
+/** Pages until page.totalCount (= number of pages in the captured responses). */
+async function allPages<T>(c: WodisYuneoClient, path: string, params: Record<string, string | number>): Promise<T[]> {
+  const out: T[] = [];
+  for (let p = 1; p <= 50; p++) {
+    const r = await c.get<Page<T>>(path, { ...params, pageNumber: p });
+    const items = r?.page?.items ?? [];
+    out.push(...items);
+    if (items.length === 0 || p >= (r.page.totalCount ?? 1)) break;
+  }
+  return out;
+}
+
+/** Akten that hold documents of this Mietvertrag, with counts (UI: GET …/dokumente/compact-suchkategorien). */
+export function listTraegerAkten(c: WodisYuneoClient, mietvertragId: string) {
+  return allPages<Compact & { anzahlDokumente?: number }>(c, '/archivierung/private/dokumente/compact-suchkategorien', {
+    traegerId: mietvertragId,
+    stammdatenbereich: STAMMDATENBEREICH_MIETVERTRAG,
+  });
+}
+
+/** Documents of a Mietvertrag per Akte (UI: GET /archivierung/private/dokumente?traegerId&stammdatenbereich&suchkategorieId&$top). */
+export async function listDokumente(c: WodisYuneoClient, mietvertragId: string, akte?: string) {
+  let akten = await listTraegerAkten(c, mietvertragId);
+  if (akte) akten = [pick(akten, akte, 'Akte (mit Dokumenten an diesem Vertrag)')];
+  const result: { akte: string; anzahl?: number; dokumente: DokumentSummary[] }[] = [];
+  for (const a of akten) {
+    // OData paging here: pageNumber is rejected (400), $skip works; totalCount is null after page 1.
+    const dokumente: DokumentSummary[] = [];
+    const top = 50;
+    for (let skip = 0; skip < 5000; skip += top) {
+      const r = await c.get<Page<DokumentSummary>>('/archivierung/private/dokumente', {
+        traegerId: mietvertragId,
+        stammdatenbereich: STAMMDATENBEREICH_MIETVERTRAG,
+        suchkategorieId: a.id,
+        $top: top,
+        ...(skip ? { $skip: skip } : {}),
+      });
+      const items = r?.page?.items ?? [];
+      dokumente.push(...items);
+      if (items.length < top) break;
+    }
+    result.push({ akte: a.bezeichnung, anzahl: a.anzahlDokumente, dokumente });
+  }
+  return result;
+}
+
+export function getDokument(c: WodisYuneoClient, id: string): Promise<DokumentSummary & { belegdatum?: string; aufbewahrungBis?: string }> {
+  return c.get(`/archivierung/private/dokumente/${encodeURIComponent(id)}`);
+}
+
+export const darfLoeschen = (d: DokumentSummary) => (d.rechteSet?.rechte ?? []).some((r) => r.kennung === 'Archivierung.Dokument.Loeschen');
+
+/** Captured: a single DELETE /archivierung/private/dokumente/{id} → 204, no If-Match, no body. */
+export function deleteDokument(c: WodisYuneoClient, id: string): Promise<number> {
+  return c.deleteResource(`/archivierung/private/dokumente/${encodeURIComponent(id)}`);
+}
+
 /** Upload + create the archive document (2 writes). */
 export async function archivUpload(c: WodisYuneoClient, input: ArchivUploadInput) {
   const p = await prepareArchivUpload(c, input);

@@ -204,6 +204,8 @@ gebraucht.
 | `wodis_create_aktivitaet` | **Schreibend**, nur mit Freigabe: Aktivität an einem Mietvertrag anlegen (Notiz/Zählernummer, Aufgabe, Termin …) |
 | `wodis_delete_aktivitaet` | **Schreibend**, nur mit Freigabe: eine Aktivität per ID löschen (ohne `confirm` nur Vorschau) |
 | `wodis_archiv_upload` | **Schreibend**, nur mit Freigabe: Datei in die Akte eines Mietvertrags hochladen |
+| `wodis_list_dokumente` | Archivdokumente eines Mietvertrags je Akte (Nummer, Bezeichnung, Archiv, Erfassungsdatum, ID) |
+| `wodis_delete_dokument` | **Schreibend**, nur mit Freigabe: ein Archivdokument per ID löschen (ohne `confirm` nur Vorschau) |
 
 Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wodis_get_einheit` →
 `wodis_get_mietvertrag` → `wodis_get_kontakt`, für Zahlungen und Rückstände `wodis_get_mietkonto`.
@@ -222,7 +224,7 @@ Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wo
 | `WODIS_LOGIN_PUBLIC_URL` | – | Öffentliche URL der Login-Seite hinter einem Proxy |
 | `WODIS_OPEN_BROWSER` | `1` | `0` öffnet die Login-Seite nicht automatisch |
 | `WODIS_DEBUG` | – | `1` protokolliert die Login-Schritte. Seitentitel und Feldnamen, nie Werte |
-| `WODIS_ALLOW_WRITE` | – | `1` schaltet schreibende Tools frei (`wodis_create_kontakt`) |
+| `WODIS_ALLOW_WRITE` | – | `1` schaltet die schreibenden Tools frei (Kontakt, Aktivität, Archiv; siehe unten) |
 | `WODIS_WRITE_DATABASES` | – | Kommagetrennte Datenbanken, in denen geschrieben werden darf, z. B. `1234567_FIRMA_EDU`. Leer = Schreiben immer abgelehnt |
 | `WODIS_ALLOW_SELF_UPDATE` | – | `1` schaltet das Tool `wodis_self_update` frei |
 | `WODIS_BITWARDEN_ITEM` | – | ID oder Name eines Bitwarden-/Vaultwarden-Eintrags. Schaltet den automatischen Login ein |
@@ -286,8 +288,20 @@ den bereits ausgefüllten Indexwerten (Vertrag, Objekt, Mieter …), Datei hochl
 Multipart) und Dokument anlegen (`POST /archivierung/private/dokumente`). Die Datei kommt als lokaler Pfad oder
 base64 mit Dateiname (max. 25 MB; PDF, Bilder, Office, txt/csv, msg/eml).
 
-> ⚠️ Archivierte Dokumente können revisionssicher sein und lassen sich dann nicht mehr löschen. Nur echte
-> Dokumente hochladen und Datei, Akte, Archiv und Bezeichnung vorher bestätigen lassen.
+> ⚠️ Archivierte Dokumente haben eine Aufbewahrungsfrist, und Löschen setzt das Recht
+> `Archivierung.Dokument.Loeschen` voraus. Nur echte Dokumente hochladen und Datei, Akte, Archiv und
+> Bezeichnung vorher bestätigen lassen.
+
+### `wodis_list_dokumente` / `wodis_delete_dokument`
+
+`wodis_list_dokumente(mietvertragId, akte?)` listet die Dokumente wie die Oberfläche: Akten mit Dokumenten am Vertrag
+(`GET /archivierung/private/dokumente/compact-suchkategorien`), dann je Akte
+`GET /archivierung/private/dokumente?traegerId=…&suchkategorieId=…` (Blättern per `$top`/`$skip`). Ein Dokument kann
+in mehreren Akten stehen und taucht dann mehrfach auf.
+
+`wodis_delete_dokument(dokumentId)` zeigt ohne `confirm: true` nur an, was gelöscht würde: Nummer, Bezeichnung,
+Archiv, Akten, Belegdatum, Aufbewahrung und ob das Löschrecht vorhanden ist. Mit `confirm: true` und Löschrecht
+folgt `DELETE /archivierung/private/dokumente/{id}`, so wie die Oberfläche es sendet. Das Löschen ist endgültig.
 
 Alle Schreibwerkzeuge prüfen zuerst `WODIS_ALLOW_WRITE`/`WODIS_WRITE_DATABASES` und wiederholen schreibende Anfragen
 bei Serverfehlern nie automatisch. Bisher sind sie nur für **Mietverträge** aufgezeichnet und freigegeben.

@@ -3,6 +3,13 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.6.1
+
+* Neu (lesend): `wodis_list_dokumente`. Listet die Archivdokumente eines Mietvertrags je Akte, mit IDs.
+* Neu (schreibend, nur mit Freigabe): `wodis_delete_dokument`. Löscht ein Archivdokument. Ohne `confirm` gibt es nur
+  eine Vorschau, und gelöscht wird nur mit dem Recht `Archivierung.Dokument.Loeschen`. Das Löschen ist aus der
+  Oberfläche aufgezeichnet: ein `DELETE` ohne Body.
+
 ## 0.6.0
 
 * Neu (schreibend, nur mit Freigabe): `wodis_create_aktivitaet`, `wodis_delete_aktivitaet` und `wodis_archiv_upload`.
