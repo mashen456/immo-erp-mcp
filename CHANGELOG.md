@@ -3,6 +3,19 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.5.1
+
+* Behoben: Wurde ein wodis-mcp-Prozess hart beendet (`SIGKILL`), während er die Sitzung sperrte,
+  blieb `session.lock` liegen. Andere Prozesse meldeten dann bis zu 90 Sekunden lang „session.lock ist
+  blockiert“. MCP-Clients wie Hermes starten beim (Neu-)Verbinden kurzlebige Probe-Prozesse und beenden
+  sie so. Die Sperre enthält jetzt `pid@hostname`. Ist der Prozess auf demselben Rechner nicht mehr da,
+  wird sie sofort übernommen. Bei fremdem Rechner oder altem Format bleibt es bei 90 Sekunden.
+* Bei `SIGINT`/`SIGTERM` gibt der Server gehaltene Sperren sofort frei.
+* Warten auf eine **lebende** Sperre jetzt bis 90 s statt 30 s, weil ein vollständiger automatischer
+  Login (Tresor entsperren, TOTP-Fenster) länger als 30 s dauern kann.
+* Die Sperre ist in `src/auth/file-lock.ts` ausgelagert, mit 7 neuen Tests (u. a. echter `SIGKILL` eines
+  Kindprozesses).
+
 ## 0.5.0
 
 * Neu: **Automatischer Login mit Passwort-Manager.** Benutzername, Passwort, TOTP-Code und optional

@@ -15,6 +15,7 @@ import { createInterface } from 'node:readline';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { LoginPage } from './auth/login-page.js';
+import { releaseHeldLocksSync } from './auth/file-lock.js';
 import { SecretSource } from './auth/secret-source.js';
 import { SessionStore } from './auth/session-store.js';
 import { TokenManager, type LoginStep } from './auth/token-manager.js';
@@ -104,6 +105,7 @@ async function serve(tm: TokenManager): Promise<void> {
   log(`server ready (session file ${tm.status().sessionFile})`);
   const shutdown = () => {
     tm.stopKeepalive();
+    releaseHeldLocksSync();
     loginPage.close();
     process.exit(0);
   };

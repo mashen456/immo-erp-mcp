@@ -1,4 +1,3 @@
-import { mkdir, open, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CookieJar } from 'tough-cookie';
 import type { AppConfig } from '../config.js';
@@ -13,6 +12,7 @@ import {
   type FlowResult,
   type TokenSet,
 } from './keycloak.js';
+import { withFileLock } from './file-lock.js';
 import { SecretSource, totpSecondsLeft, type Credentials } from './secret-source.js';
 import type { SessionStore, StoredSession } from './session-store.js';
 
@@ -321,33 +321,12 @@ export class TokenManager {
     }
   }
 
-  /** Cross-process lock around refresh/login writes (refresh tokens rotate). Not reentrant. */
-  private async withFileLock<T>(fn: () => Promise<T>): Promise<T> {
-    const lock = join(this.cfg.home, 'session.lock');
-    await mkdir(this.cfg.home, { recursive: true, mode: 0o700 });
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      try {
-        const h = await open(lock, 'wx', 0o600);
-        await h.writeFile(String(process.pid));
-        await h.close();
-        break;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-        const st = await stat(lock).catch(() => undefined);
-        if (!st || Date.now() - st.mtimeMs > 90_000) {
-          await rm(lock, { force: true }); // stale lock of a crashed process
-          continue;
-        }
-        if (Date.now() > deadline) throw new Error(`${lock} ist blockiert (läuft ein anderer wodis-mcp-Prozess?)`);
-        await new Promise((r) => setTimeout(r, 150));
-      }
-    }
-    try {
-      return await fn();
-    } finally {
-      await rm(lock, { force: true });
-    }
+  /**
+   * Cross-process lock around refresh/login writes (refresh tokens rotate). Not reentrant.
+   * Waits up to 90 s: a full automatic login (vault unlock + TOTP window) can take longer than 30 s.
+   */
+  private withFileLock<T>(fn: () => Promise<T>): Promise<T> {
+    return withFileLock(this.cfg.home, join(this.cfg.home, 'session.lock'), fn, { waitMs: 90_000 });
   }
 
   private async tryRefresh(): Promise<boolean> {
