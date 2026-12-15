@@ -27,6 +27,8 @@ export interface AppConfig {
   password?: string;
   /** Directory for session.json. */
   home: string;
+  /** Where wodis_get_dokument_inhalt stores downloaded archive files (default <home>/downloads). */
+  downloadDir: string;
   /** Optional passphrase: encrypts session.json with AES-256-GCM. */
   sessionKey?: string;
   /** Proactive refresh interval in minutes (keeps the Keycloak session alive). */
@@ -90,6 +92,7 @@ export function loadConfig(): AppConfig {
     username: env('WODIS_USERNAME'),
     password: env('WODIS_PASSWORD'),
     home,
+    downloadDir: env('WODIS_DOWNLOAD_DIR') ?? join(home, 'downloads'),
     sessionKey: env('WODIS_SESSION_KEY'),
     keepaliveMinutes: Number(env('WODIS_KEEPALIVE_MINUTES') ?? 30),
     loginHost: env('WODIS_LOGIN_HOST') ?? '127.0.0.1',

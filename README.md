@@ -205,6 +205,7 @@ gebraucht.
 | `wodis_delete_aktivitaet` | **Schreibend**, nur mit Freigabe: eine Aktivität per ID löschen (ohne `confirm` nur Vorschau) |
 | `wodis_archiv_upload` | **Schreibend**, nur mit Freigabe: Datei in die Akte eines Mietvertrags hochladen |
 | `wodis_list_dokumente` | Archivdokumente eines Mietvertrags je Akte (Nummer, Bezeichnung, Archiv, Erfassungsdatum, ID) |
+| `wodis_get_dokument_inhalt` | Archivdokument abrufen: Originaldatei lokal speichern, Text (PDF, Textdateien) oder Seitenbilder (Scans, Bilder, Office) zurückgeben |
 | `wodis_delete_dokument` | **Schreibend**, nur mit Freigabe: ein Archivdokument per ID löschen (ohne `confirm` nur Vorschau) |
 
 Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wodis_get_einheit` →
@@ -218,6 +219,7 @@ Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wo
 | `WODIS_IDP_HINT` | – | Nicht nötig und nicht empfohlen. Der Server geht denselben Weg wie der Browser |
 | `WODIS_USERNAME` / `WODIS_PASSWORD` | – | Optional für Agenten-Logins ohne Passwort im Chat |
 | `WODIS_MCP_HOME` | `~/.wodis-mcp` | Ordner für `session.json` (Rechte `0600`) |
+| `WODIS_DOWNLOAD_DIR` | `<WODIS_MCP_HOME>/downloads` | Ablage für Dateien aus `wodis_get_dokument_inhalt` (Ordner `0700`, Dateien `0600`) |
 | `WODIS_SESSION_KEY` | – | Passphrase, verschlüsselt `session.json` mit AES-256-GCM |
 | `WODIS_KEEPALIVE_MINUTES` | `30` | Abstand der zusätzlichen Erneuerung, solange der Server läuft (optional, siehe oben) |
 | `WODIS_LOGIN_HOST` / `WODIS_LOGIN_PORT` | `127.0.0.1` / zufällig | Adresse der Login-Seite. Für Server zum Beispiel `0.0.0.0` und `8787` |
@@ -298,6 +300,27 @@ base64 mit Dateiname (max. 25 MB; PDF, Bilder, Office, txt/csv, msg/eml).
 (`GET /archivierung/private/dokumente/compact-suchkategorien`), dann je Akte
 `GET /archivierung/private/dokumente?traegerId=…&suchkategorieId=…` (Blättern per `$top`/`$skip`). Ein Dokument kann
 in mehreren Akten stehen und taucht dann mehrfach auf.
+
+### `wodis_get_dokument_inhalt` (nur lesend)
+
+Holt ein Archivdokument so, wie die Oberfläche es tut:
+
+* Originaldatei: `GET /archivierung/private/dokumente/{id}/downloadlink` liefert einen kurzlebigen Link, dann
+  `GET /archivierung/private/direktdownload/{link}`. Gespeichert wird sie als `<Dokumentnummer>_<Dateiname>` in
+  `WODIS_DOWNLOAD_DIR`. Voraussetzung ist das Recht `Archivierung.Dokument.Download`, Grenze 50 MB.
+* Seitenbilder: `GET …/{id}/metadata` (Seitenzahl) und `GET …/{id}/preview/{seite}`. Wodis rendert sie für jeden
+  Dateityp als JPEG.
+
+| `inhalt` | Ergebnis |
+|---|---|
+| `auto` (Standard) | PDF und Textdateien als Text. Bei Scans ohne Text, Bildern und Office-Dateien kommen Seitenbilder |
+| `text` | Nur Text (PDF seitenweise, `txt`/`csv`/`eml` …) |
+| `bilder` | Seitenbilder, Bilddateien (jpg/png/gif/webp bis 3,5 MB) im Original |
+| `datei` | Nur speichern |
+
+Dazu kommen `vonSeite`, `maxSeiten` (Standard 3, max. 10) und `maxZeichen` (Standard 20 000). Mit `speichern: false`
+wird nichts abgelegt. Die Dateien enthalten meist personenbezogene Daten. Der Ordner wird nicht automatisch
+aufgeräumt.
 
 `wodis_delete_dokument(dokumentId)` zeigt ohne `confirm: true` nur an, was gelöscht würde: Nummer, Bezeichnung,
 Archiv, Akten, Belegdatum, Aufbewahrung und ob das Löschrecht vorhanden ist. Mit `confirm: true` und Löschrecht

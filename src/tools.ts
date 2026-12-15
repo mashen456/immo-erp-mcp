@@ -22,9 +22,11 @@ import {
   getAktivitaetTemplate,
   listAktivitaetstypen,
 } from './wodis/aktivitaeten.js';
+import { getDokumentInhalt } from './wodis/archiv-inhalt.js';
 import { archivUpload, darfLoeschen, deleteDokument, getDokument, listAktenMitArchiven, listDokumente } from './wodis/archiv.js';
 
-type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
+type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+type ToolResult = { content: ToolContent[]; isError?: boolean };
 
 const NOISE = new Set(['rechteSet', 'authorizationDetails', 'entityTag']);
 
@@ -45,14 +47,18 @@ function clean(v: unknown): unknown {
 
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) });
 
+function errorResult(e: unknown): ToolResult {
+  if (e instanceof NotLoggedInError || e instanceof LoginError) return text(e.message, true);
+  if (e instanceof WodisApiError) return text(`Wodis-API-Fehler ${e.status}: ${e.body.slice(0, 400)}`, true);
+  return text(`Fehler: ${(e as Error).message}`, true);
+}
+
 async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
   try {
     const r = await fn();
     return text(typeof r === 'string' ? r : JSON.stringify(clean(r), null, 1));
   } catch (e) {
-    if (e instanceof NotLoggedInError || e instanceof LoginError) return text(e.message, true);
-    if (e instanceof WodisApiError) return text(`Wodis-API-Fehler ${e.status}: ${e.body.slice(0, 400)}`, true);
-    return text(`Fehler: ${(e as Error).message}`, true);
+    return errorResult(e);
   }
 }
 
@@ -652,6 +658,45 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
           })),
         })),
       ),
+  );
+
+  server.registerTool(
+    'wodis_get_dokument_inhalt',
+    {
+      title: 'Wodis: Archivdokument abrufen (Datei, Text, Bilder)',
+      description:
+        'Lädt ein Archivdokument (ID aus wodis_list_dokumente) und gibt den Inhalt zurück. ' +
+        'inhalt="auto": Text bei PDFs/Textdateien, Seitenbilder bei Scans, Bildern und Office-Dateien; "text": nur Text; ' +
+        '"bilder": Seitenbilder (Bilddateien im Original); "datei": nur speichern. ' +
+        'speichern=true (Standard) legt die Originaldatei lokal ab und nennt den Pfad. Nur lesend. Enthält oft personenbezogene Daten: nur abrufen, was der Benutzer braucht.',
+      inputSchema: {
+        dokumentId: z.string(),
+        inhalt: z.enum(['auto', 'text', 'bilder', 'datei']).optional().describe('Standard "auto"'),
+        speichern: z.boolean().optional().describe('Originaldatei lokal speichern (Standard true)'),
+        vonSeite: z.number().int().min(1).optional().describe('Erste Seite für Text/Bilder (Standard 1)'),
+        maxSeiten: z.number().int().min(1).max(10).optional().describe('Höchstens so viele Seitenbilder (Standard 3, max. 10)'),
+        maxZeichen: z.number().int().min(500).max(200_000).optional().describe('Text kürzen nach (Standard 20000)'),
+      },
+      annotations: READ,
+    },
+    async ({ dokumentId, inhalt, speichern, vonSeite, maxSeiten, maxZeichen }) => {
+      try {
+        const r = await getDokumentInhalt(client, dokumentId, {
+          modus: inhalt ?? 'auto',
+          speichern: speichern ?? true,
+          downloadDir: tm.cfg.downloadDir,
+          vonSeite: vonSeite ?? 1,
+          maxSeiten: maxSeiten ?? 3,
+          maxZeichen: maxZeichen ?? 20_000,
+        });
+        const content: ToolContent[] = [{ type: 'text', text: JSON.stringify(clean(r.info), null, 1) }];
+        if (r.text !== undefined) content.push({ type: 'text', text: r.text || '(kein Text)' });
+        for (const b of r.bilder) content.push({ type: 'image', data: b.data, mimeType: b.mimeType });
+        return { content };
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
   );
 
   // ---- Aktivitäten & Archiv (write, guarded) ------------------------------------------------

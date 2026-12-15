@@ -774,6 +774,46 @@ export class WodisApiError extends Error {
   }
 }
 
+export interface BinaryResponse {
+  data: Uint8Array;
+  contentType: string;
+  /** From Content-Disposition (filename* preferred), if present. */
+  fileName?: string;
+}
+
+/** Parses `attachment; name=file; filename=Page_1.JPEG` and RFC 5987 `filename*=UTF-8''…`. */
+export function fileNameFromDisposition(cd: string | null): string | undefined {
+  if (!cd) return undefined;
+  const star = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(cd);
+  if (star) {
+    try {
+      return decodeURIComponent(star[2].trim().replace(/^"|"$/g, ''));
+    } catch {
+      /* fall through to plain filename */
+    }
+  }
+  const plain = /(?:^|;)\s*filename\s*=\s*("([^"]*)"|[^;]+)/i.exec(cd);
+  return plain ? (plain[2] ?? plain[1]).trim() : undefined;
+}
+
+async function readBinary(res: Response, url: string, maxBytes: number): Promise<BinaryResponse> {
+  // never echo one-time download tokens into error messages
+  const shownUrl = url.replace(/(\/direktdownload\/).*/, '$1…');
+  if (!res.ok) throw new WodisApiError(res.status, shownUrl, await res.text());
+  const len = Number(res.headers.get('content-length') ?? 0);
+  if (len > maxBytes) {
+    await res.body?.cancel();
+    throw new Error(`Datei zu groß (${(len / 1e6).toFixed(1)} MB, Grenze ${(maxBytes / 1e6).toFixed(0)} MB).`);
+  }
+  const data = new Uint8Array(await res.arrayBuffer());
+  if (data.byteLength > maxBytes) throw new Error(`Datei zu groß (${(data.byteLength / 1e6).toFixed(1)} MB, Grenze ${(maxBytes / 1e6).toFixed(0)} MB).`);
+  return {
+    data,
+    contentType: (res.headers.get('content-type') ?? 'application/octet-stream').split(';')[0].trim(),
+    fileName: fileNameFromDisposition(res.headers.get('content-disposition')),
+  };
+}
+
 export interface TokenResponse {
   access_token: string;
   expires_in: number;
@@ -977,6 +1017,51 @@ export class WodisYuneoClient {
       if (!res.ok) throw new WodisApiError(res.status, url, await res.text());
       return res.status;
     }
+  }
+
+  /**
+   * Binary GET with bearer (e.g. archive preview pages). Retries once on 401/403 and on 429/5xx like get().
+   * Refuses bodies larger than maxBytes.
+   */
+  async getBinary(path: string, maxBytes: number, params?: Record<string, string | number | undefined>): Promise<BinaryResponse> {
+    let bearer = this.tokenProvider ? await this.tokenProvider(false) : (await this.ensureFreshToken(), this.accessToken);
+    const url = this.buildUrl(path, params);
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          accept: 'application/json, text/plain, */*',
+          authorization: `Bearer ${bearer}`,
+          'cache-control': 'max-age=60',
+          locale_id: this.locale,
+          referer: `${this.baseUrl}/${this.locale}/cockpit`,
+        },
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 120_000)),
+      });
+      if ((res.status === 401 || res.status === 403) && attempt === 0 && this.tokenProvider) {
+        bearer = await this.tokenProvider(true);
+        continue;
+      }
+      if ((res.status === 429 || res.status >= 502) && attempt < 3) {
+        await sleep(500 * 2 ** attempt);
+        continue;
+      }
+      return readBinary(res, url, maxBytes);
+    }
+  }
+
+  /**
+   * Fetch a one-time direct-download link handed out by a …/downloadlink endpoint. The UI opens it with
+   * window.open, i.e. WITHOUT the bearer token, so this sends none either.
+   */
+  async getDirectDownload(path: string, maxBytes: number): Promise<BinaryResponse> {
+    const url = this.buildUrl(path);
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { accept: '*/*', referer: `${this.baseUrl}/${this.locale}/cockpit` },
+      signal: AbortSignal.timeout(Math.max(this.timeoutMs, 120_000)),
+    });
+    return readBinary(res, url, maxBytes);
   }
 
   /** Low-level GET. */

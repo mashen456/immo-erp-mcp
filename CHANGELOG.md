@@ -3,6 +3,16 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.7.0
+
+* Neu (lesend): `wodis_get_dokument_inhalt`. Ruft ein Archivdokument ab und gibt seinen Inhalt zurück: Text bei PDFs
+  und Textdateien, Seitenbilder bei Scans, Bildern und Office-Dateien. Die Originaldatei wird in `WODIS_DOWNLOAD_DIR`
+  gespeichert (Standard `~/.wodis-mcp/downloads`, Dateien `0600`). Der Ablauf ist aus der Oberfläche aufgezeichnet:
+  Download-Link holen, dann die Datei über den Einmal-Link abrufen (ohne Bearer, wie im Browser). Live geprüft mit einem
+  zweiseitigen PDF: Text und Seitenbilder kommen an.
+* Neue Abhängigkeit: `unpdf` (PDF-Text, ohne native Module, Version fest auf 2.2.3). `npm run self-update` installiert
+  sie mit (`npm ci`).
+
 ## 0.6.1
 
 * Neu (lesend): `wodis_list_dokumente`. Listet die Archivdokumente eines Mietvertrags je Akte, mit IDs.
