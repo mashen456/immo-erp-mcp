@@ -3,6 +3,20 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.8.0
+
+* Neu: Anleitung für Agenten als Skill in `skills/immo-erp/SKILL.md`. Sie enthält Regeln, Anmeldung, den Weg zum
+  Mietvertrag, alle Aktivitätsarten mit Feldern, Merkmalen und Beispielaufrufen (Zählernummern, wichtige
+  Informationen, Aufgaben, Termine …), das Archiv und was noch nicht geht. Claude Code kann den Ordner als Skill
+  verlinken. Andere Agenten nutzen das neue Tool `wodis_hilfe`, das die Anleitung ganz oder abschnittsweise liefert.
+  Die Server-Anweisungen verweisen darauf.
+* Aktivitäten: Ohne eigene `beschreibung` übernehmen die Zählernummer-Arten jetzt wie die Oberfläche den Hinweistext
+  der Vorlage („… bei Zählertausch ist die neue Zählernummer mit Tauschdatum zu erfassen“).
+  `wodis_list_aktivitaetstypen` zeigt zusätzlich `alsWichtigAnzeigen` (Standard „Wichtige Informationen“) und
+  `beschreibungVorlage`.
+* Doku: Einleitung aktualisiert, durchgehend der Alias „immo-erp“.
+* Tests: 6 neue (Anleitung, Beschreibung aus der Vorlage), jetzt 39.
+
 ## 0.7.0
 
 * Neu (lesend): `wodis_get_dokument_inhalt`. Ruft ein Archivdokument ab und gibt seinen Inhalt zurück: Text bei PDFs

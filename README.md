@@ -5,10 +5,17 @@
 > Rahmen der Nutzungsbedingungen verwenden. Platzhalter wie `1234567_FIRMA_PRD` durch die eigenen Werte
 > ersetzen.
 
-MCP-Server für **immo-erp** (Alias für eine Immobilienverwaltungs-Software). Er sucht Objekte (Häuser nach Straße), Wirtschaftseinheiten,
-Einheiten, Mietverträge, Mietkonten und Kontakte. **Standardmäßig liest er nur** (`GET`). Schreiben, derzeit
-nur „Kontakt anlegen“, ist aus und muss ausdrücklich freigeschaltet werden (siehe [Schreiben](#schreiben-optional)). Der Login läuft über den Keycloak des Herstellers mit Passwort und TOTP-Code und hält die Sitzung
-danach selbst so lange wie möglich am Leben.
+MCP-Server für **immo-erp** (Alias für eine Immobilienverwaltungs-Software). Er sucht Objekte (Häuser nach Straße),
+Wirtschaftseinheiten, Einheiten, Mietverträge, Mietkonten und Kontakte und liest Dokumente aus dem Archiv (Text und
+Seitenbilder). **Standardmäßig liest er nur.** Schreiben ist aus und muss ausdrücklich freigeschaltet werden (siehe
+[Schreiben](#schreiben-optional)). Dann kann er Kontakte anlegen, Aktivitäten an Mietverträgen anlegen
+(Zählernummern, wichtige Informationen, Notizen, Aufgaben, Termine), Dateien in die Mieterakte hochladen und
+Fehleinträge löschen. Der Login läuft über den Keycloak des Herstellers mit Passwort und TOTP-Code und hält die
+Sitzung danach selbst so lange wie möglich am Leben.
+
+Eine ausführliche **Anleitung für Agenten** mit allen Feldern und Beispielen liegt als Skill in
+[skills/immo-erp/SKILL.md](skills/immo-erp/SKILL.md) und steht über das Tool `wodis_hilfe` auch jedem MCP-Client zur
+Verfügung (siehe [Anleitung für Agenten](#anleitung-für-agenten-skill)).
 
 ## Installation
 
@@ -45,6 +52,26 @@ Danach den MCP-Server im Client **neu starten bzw. neu verbinden**, damit die ne
 ```bash
 claude mcp add wodis -e WODIS_DATABASE=1234567_FIRMA_PRD -- node /pfad/zu/wodis-mcp/dist/index.js
 ```
+
+### Anleitung für Agenten (Skill)
+
+[skills/immo-erp/SKILL.md](skills/immo-erp/SKILL.md) erklärt Agenten, was die Werkzeuge können und wie man sie
+benutzt: Grundregeln, Anmeldung, der Weg von Adresse oder Mieter zum Mietvertrag, **alle Aktivitätsarten mit ihren
+Feldern** (Zählernummern Gas/Strom/Kalt-/Warmwasser, wichtige Informationen, Notiz, Aufgabe, Beschwerde, Kündigung,
+Termin), fertige Beispielaufrufe, Akten und Archive, Fehlermeldungen und was noch nicht geht. Sie wird mit
+`npm run self-update` aktualisiert. Ein Test prüft, dass jedes darin genannte Tool existiert.
+
+* **Jeder MCP-Client:** Das Tool `wodis_hilfe` liefert die Anleitung, ganz oder einen Abschnitt
+  (`abschnitt: "Aktivitäten"`, `"Rezepte"`, `"Archiv"` …). Die Server-Anweisungen verweisen darauf, ein Agent
+  findet sie also von selbst. Es ist nichts weiter einzurichten.
+* **Claude Code:** als Skill verlinken, dann lädt Claude sie automatisch, wenn es um Mieter, Zähler oder Dokumente
+  geht:
+  ```bash
+  ln -s /pfad/zu/wodis-mcp/skills/immo-erp ~/.claude/skills/immo-erp
+  ```
+* **Grok-Agent und andere:** Unterstützt der Agent Skills im gleichen Format (Ordner mit `SKILL.md`), den Ordner
+  `skills/immo-erp` dort eintragen oder verlinken. Sonst genügt `wodis_hilfe`, oder man gibt `SKILL.md` als
+  Wissensdatei/Systemanweisung mit.
 
 ### In andere MCP-Clients einbinden (Grok-Agent, Claude Desktop, Cursor, …)
 
@@ -140,9 +167,9 @@ fertige Codes, gibt `WODIS_OTP_COMMAND` den aktuellen Code aus.
 ```bash
 # Beispiele
 WODIS_CREDENTIALS_COMMAND='sops -d ~/secrets/wodis.env'
-# 1Password: Vorlage mit Zeilen wie  WODIS_PASSWORD={{ op://Privat/Wodis/password }}
+# 1Password: Vorlage mit Zeilen wie  WODIS_PASSWORD={{ op://Privat/immo-erp/password }}
 WODIS_CREDENTIALS_COMMAND='op inject -i ~/secrets/wodis.env.tpl'
-WODIS_OTP_COMMAND='op item get Wodis --otp'
+WODIS_OTP_COMMAND='op item get immo-erp --otp'
 ```
 
 **Schutz:**
@@ -170,16 +197,17 @@ Testen im Terminal: `node dist/index.js login` meldet sich mit konfigurierter Qu
 
 **So geht es richtig:**
 
-1. Einfach die Wodis-Tools benutzen. Der Server kümmert sich selbst um Tokens.
-2. Meldet ein Tool „Nicht bei Wodis angemeldet“, den Benutzer um einen Login bitten: `wodis_login`
+1. Einfach die `wodis_*`-Tools benutzen. Der Server kümmert sich selbst um Tokens. Vor dem ersten Schreibauftrag
+   `wodis_hilfe` lesen (Felder, Beispiele, Regeln).
+2. Meldet ein Tool, dass keine Anmeldung besteht, den Benutzer um einen Login bitten: `wodis_login`
    und den 6-stelligen Code per `wodis_login_otp`, oder `wodis_login_page`. Zeigt `wodis_auth_status`
    `autoLogin: true`, genügt `wodis_login` ohne Parameter, ohne Rückfrage beim Benutzer.
 3. Wer den Benutzer **vorab erinnern** möchte, liest `ssoSessionValidUntil` aus `wodis_auth_status`
    und weist etwa 24 Stunden vorher auf den fälligen Login mit Code hin. Am besten passiert das, wenn
-   Wodis ohnehin benutzt wird, nicht über einen eigenen Zeitplan.
+   immo-erp ohnehin benutzt wird, nicht über einen eigenen Zeitplan.
 
 `wodis-mcp keepalive` bleibt als optionaler Befehl erhalten (Exit-Code `1`, wenn ein Login nötig ist),
-etwa für Server, auf denen Wodis tagelang nicht abgefragt wird. Für den normalen Betrieb wird er nicht
+etwa für Server, auf denen immo-erp tagelang nicht abgefragt wird. Für den normalen Betrieb wird er nicht
 gebraucht.
 
 ## Werkzeuge
@@ -187,6 +215,7 @@ gebraucht.
 | Tool | Zweck |
 |---|---|
 | `wodis_auth_status` | Login-Status und Gültigkeit von Token und SSO-Sitzung |
+| `wodis_hilfe` | Anleitung für Agenten (ganz oder ein Abschnitt), siehe [Skill](#anleitung-für-agenten-skill) |
 | `wodis_login`, `wodis_login_otp`, `wodis_login_select_database`, `wodis_login_page`, `wodis_logout` | Anmeldung und Abmeldung |
 | `wodis_search_objekte` | Häuser nach `strasse` (Teil der Adresse), `bezeichnung` oder Nummer der Wirtschaftseinheit |
 | `wodis_get_objekt` | Objekt mit Adresse, Flächen, Merkmalen und allen Einheiten |
@@ -282,6 +311,15 @@ werden vor dem ersten Schreibzugriff geprüft. Die Anfragen sind gegen die Aufze
 Feld überein. Löschen: `DELETE /kommunikation/private/kommunikationselemente/{id}`. Ohne `confirm: true` zeigt
 `wodis_delete_aktivitaet` nur an, was gelöscht würde.
 
+* **Wichtige Informationen:** Notizen mit `alsWichtigAnzeigen: true` stehen am Mietvertrag unter „Wichtige
+  Informationen“, sonst unter „Aktuell“. Der Standard kommt aus der Art: Die Zählernummer-Arten stehen dort, eine
+  normale Notiz nicht. `wodis_list_aktivitaetstypen` zeigt den Standard je Art.
+* **Zählernummern:** Die Nummer kommt in `text`, der Titel in `bezeichnung` (z. B. „Gaszählernummer Mieter“). Ohne
+  eigene `beschreibung` übernimmt der Server wie die Oberfläche den Hinweistext der Art („… bei Zählertausch ist
+  die neue Zählernummer mit Tauschdatum zu erfassen“). `wodis_list_aktivitaetstypen` zeigt ihn als
+  `beschreibungVorlage`.
+* Alle Arten mit Merkmalen, erlaubten Werten und Beispielaufrufen: [Anleitung für Agenten](skills/immo-erp/SKILL.md#4-aktivitäten-notizen-wichtige-informationen-zählernummern-aufgaben-termine).
+
 ### `wodis_archiv_upload`
 
 Lädt eine Datei in eine Akte des Mietvertrags (z. B. **Mieterakte → MI-Schriftverkehr**). Ablauf wie in der
@@ -308,7 +346,7 @@ Holt ein Archivdokument so, wie die Oberfläche es tut:
 * Originaldatei: `GET /archivierung/private/dokumente/{id}/downloadlink` liefert einen kurzlebigen Link, dann
   `GET /archivierung/private/direktdownload/{link}`. Gespeichert wird sie als `<Dokumentnummer>_<Dateiname>` in
   `WODIS_DOWNLOAD_DIR`. Voraussetzung ist das Recht `Archivierung.Dokument.Download`, Grenze 50 MB.
-* Seitenbilder: `GET …/{id}/metadata` (Seitenzahl) und `GET …/{id}/preview/{seite}`. Wodis rendert sie für jeden
+* Seitenbilder: `GET …/{id}/metadata` (Seitenzahl) und `GET …/{id}/preview/{seite}`. immo-erp rendert sie für jeden
   Dateityp als JPEG.
 
 | `inhalt` | Ergebnis |

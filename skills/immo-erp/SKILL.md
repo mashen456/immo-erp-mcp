@@ -1,0 +1,293 @@
+---
+name: immo-erp
+description: >-
+  Arbeiten mit der Immobilienverwaltung "immo-erp" über den MCP-Server immo-erp-mcp (Tools mit Präfix wodis_).
+  Lesen: Objekte, Einheiten, Mietverträge, Mieter/Kontakte, Mietkonto, Archivdokumente (Text und Seitenbilder).
+  Schreiben (nur mit Freigabe): Zählernummern (Gas, Strom, Kalt-/Warmwasser), wichtige Informationen, Notizen,
+  Aufgaben, Beschwerden, Kündigungen, Termine an Mietverträgen anlegen; Dokumente in die Mieterakte hochladen;
+  versehentliche Einträge löschen. Verwenden, wenn ein Benutzer etwas zu Mietern, Wohnungen, Mietverträgen,
+  Zählernummern, Mietkonto/Rückständen oder Dokumenten der Mieterakte wissen oder eintragen möchte.
+---
+
+# immo-erp: Anleitung für Agenten
+
+Der MCP-Server bildet Abläufe der Weboberfläche von immo-erp nach. Jede Anfrage entspricht dem, was die Oberfläche
+selbst sendet. Diese Anleitung beschreibt, **was** die Werkzeuge können, **welche Felder** es gibt und **wie** man
+typische Aufträge umsetzt. Den Volltext liefert auch das Werkzeug `wodis_hilfe` (Abschnitt wählbar).
+
+## 1. Grundregeln
+
+1. **Personenbezogene Daten.** Ergebnisse enthalten Namen, Adressen, Bankdaten und Dokumente von Mietern. Nur das
+   zeigen, was der Benutzer gefragt hat. Nichts davon an andere Dienste weitergeben.
+2. **Schreiben nur auf ausdrücklichen Auftrag.** Vorher die Werte nennen (Mietvertrag, Art, Titel, Text, Merkmale,
+   Datei …) und bestätigen lassen. Erst dann mit `confirm: true` aufrufen. Schreibende Aufrufe nie automatisch
+   wiederholen. Bei einem Fehler erst prüfen, ob doch etwas angelegt wurde.
+3. **Freigabe respektieren.** Schreibende Werkzeuge gibt es nur, wenn der Betreiber sie freigeschaltet hat
+   (`WODIS_ALLOW_WRITE=1`), und sie schreiben nur in freigegebene Datenbanken (`WODIS_WRITE_DATABASES`). Meldet ein
+   Werkzeug „Nicht ausgeführt: Schreiben ist … nicht freigegeben“, dem Benutzer das so sagen und nicht umgehen.
+4. **Texte wie ein Sachbearbeiter.** Sachlich und knapp, ohne Zusätze wie „per KI/Assistent angelegt“, außer der
+   Benutzer wünscht das. Testeinträge heißen einfach „Test“, „Testaktivität“ oder „Testdokument“.
+5. **Löschen nur auf Bitte.** `wodis_delete_aktivitaet` und `wodis_delete_dokument` zuerst **ohne** `confirm`
+   aufrufen (Vorschau), dem Benutzer zeigen, dann mit `confirm: true`. Dokumente zu löschen ist endgültig.
+6. **Keine Wartungsjobs.** Keine Cronjobs oder Timer, um die Sitzung am Leben zu halten. Der Server erneuert Tokens
+   selbst.
+
+## 2. Anmeldung
+
+* Zuerst `wodis_auth_status`.
+* Nicht angemeldet und `autoLogin: true` → `wodis_login` ohne Parameter. Das erledigt alles inklusive Code. Den
+  Benutzer dann nicht nach Passwort oder Code fragen.
+* Sonst: `wodis_login` (ohne Parameter, wenn Benutzername und Passwort konfiguriert sind), dann den **aktuellen**
+  6-stelligen Code aus der Authenticator-App erfragen und `wodis_login_otp(code)` aufrufen. Ist der Code inzwischen abgelaufen, einfach den
+  neuen Code schicken; der Login läuft weiter. Wer kein Passwort im Chat möchte: `wodis_login_page` (lokale
+  Login-Seite).
+* Meldet der Login `database_required`: `wodis_login_select_database` mit der Produktivdatenbank (`…_PRD`), außer der
+  Benutzer will ausdrücklich eine andere. `wodis_logout` beendet die Sitzung; nur auf Wunsch aufrufen.
+* `ssoSessionValidUntil` (in `wodis_auth_status`) ist spätestens 5 Tage nach dem letzten Login mit Code. Danach ist
+  ein neuer Login mit Code nötig. Etwa 24 h vorher darf man den Benutzer daran erinnern, wenn er das System ohnehin
+  benutzt.
+
+## 3. Vom Mieter oder der Adresse zum Mietvertrag
+
+Fast alles hängt an der **Mietvertrag-ID** (GUID). So kommt man hin:
+
+| Ausgangspunkt | Weg |
+|---|---|
+| Adresse/Straße | `wodis_search_objekte(strasse)` → `wodis_get_objekt(id)` (listet Einheiten) → `wodis_get_einheit(id)` → `aktuellerMietvertrag.id` |
+| Mietername | `wodis_search_mietvertraege(text: "Nachname", status: "Aktiv")` → `id` |
+| Kontakt/Person | `wodis_search_kontakte(text)` → `wodis_get_kontakt(id)` |
+| Frühere Mieter einer Wohnung | `wodis_list_einheit_mietvertraege(einheitId)` (neueste zuerst, inkl. Leerstand) |
+| Wirtschaftseinheit (WE) | `wodis_search_wirtschaftseinheiten(text)` → `wodis_get_wirtschaftseinheit(id)` |
+| WE-/Objektnummer | `wodis_search_einheiten(wirtschaftseinheitNummer, objektNummer?)` → Einheiten mit Nutzungsart |
+| Mandant | `wodis_list_mandanten` (ID ↔ Nummer) |
+
+* `wodis_get_mietvertrag(id)` liefert Mietstruktur, Kündigung, Kontakte/Rollen und Kaution; `kompakt: true` liefert
+  die Kurzansicht mit Saldo. Hauptmieter: `hauptmieter.id` → `wodis_get_kontakt`.
+* Mehrere Treffer (z. B. gleicher Nachname, mehrere Wohnungen): Adresse, Lage oder Vertragsnummer nennen und den
+  Benutzer wählen lassen. Bei Schreibaufträgen nie raten.
+
+**Mietkonto:** `wodis_get_mietkonto(mietvertragId, von?, bis?)` liefert Buchungen mit laufendem Saldo.
+Saldo = Soll − Haben: **positiv = Rückstand** des Mieters, **negativ = Guthaben**.
+
+## 4. Aktivitäten (Notizen, wichtige Informationen, Zählernummern, Aufgaben, Termine)
+
+### Begriffe
+
+* **Aktivitätsart** (`aktivitaetstyp`): z. B. „StromzählerNummer“ oder „Beschwerde“. Jede Art gehört zu einem
+  **Systemtyp**: Notiz, Aufgabe oder Termin. Der Systemtyp bestimmt die Zusatzfelder.
+* **Wichtige Informationen**: Notizen mit `alsWichtigAnzeigen: true` erscheinen am Mietvertrag oben unter
+  „Wichtige Informationen“, alle anderen unter „Aktuell“. Die Zählernummer-Arten stehen dort standardmäßig, eine
+  normale Notiz nicht.
+* **Merkmale**: Zusatzangaben einer Art, teils mit fester Auswahl, teils Pflicht, teils vorbelegt.
+* Aktivitäten werden derzeit **nur an Mietverträgen** angelegt.
+
+Vor dem Anlegen `wodis_list_aktivitaetstypen(mietvertragId)` aufrufen. Das zeigt die aktuell eingerichteten Arten
+mit Merkmalen, erlaubten Werten, Vorbelegung und Hinweistext (`beschreibungVorlage`). Die Tabelle unten ist der
+Stand bei Erstellung dieser Anleitung; maßgeblich ist immer die Live-Liste.
+
+### Felder von `wodis_create_aktivitaet`
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `mietvertragId` | ja | Mietvertrag (GUID) |
+| `aktivitaetstyp` | ja | Name der Art (z. B. `"GaszählerNummer"`) oder deren ID |
+| `bezeichnung` | ja | Titel, wie er in der Liste erscheint |
+| `text` | ja | Inhalt/Notiztext. **Bei Zählernummern: die Zählernummer selbst.** Zeilenumbrüche werden zu Absätzen |
+| `beschreibung` | nein | Nur bei Arten mit `beschreibungMoeglich: true`. Ohne Angabe wird wie in der Oberfläche der Hinweistext der Art übernommen |
+| `merkmale` | nein* | Objekt `{ "Merkmalname": "Wert" }`. Auswahlwerte exakt wie gelistet. *Pflicht-Merkmale ohne Vorbelegung müssen gesetzt werden |
+| `alsWichtigAnzeigen` | nein | Nur Notiz-Arten: `true` = unter „Wichtige Informationen“. Standard je Art (siehe Tabelle) |
+| `beginn`, `faellig` | nein | Nur Aufgabe: `YYYY-MM-DD`. Standard aus der Vorlage (heute bzw. in 7 Tagen) |
+| `start`, `ende`, `ort` | `start` bei Termin | Nur Termin: `YYYY-MM-DDTHH:mm` (Ortszeit Deutschland). `ende` Standard = `start` |
+| `confirm` | ja | `true`, nachdem der Benutzer bestätigt hat |
+
+Antwort: `{ angelegt: true, id, typ, systemtyp }`. Die `id` merken, damit ein Fehleintrag mit
+`wodis_delete_aktivitaet(id)` wieder entfernt werden kann.
+
+### Aktivitätsarten an Mietverträgen
+
+| Art (`aktivitaetstyp`) | Systemtyp | Wichtig (Standard) | Merkmale (Pflicht = **fett**) | Zusatzfelder |
+|---|---|---|---|---|
+| `Notiz` | Notiz | nein | – | – |
+| `GaszählerNummer` | Notiz | ja | **Zählertyp Gas**: „Gaszähler Mieter“ (vorbelegt) | `beschreibung` möglich |
+| `StromzählerNummer` | Notiz | ja | **Zählertyp Strom**: „Stromzähler Mieter“ (vorbelegt) | `beschreibung` möglich |
+| `KaltWasserzählerNummer` | Notiz | ja | **Zählertyp Kaltwasser**: „Kaltwasserzähler Mieter“ (vorbelegt) | `beschreibung` möglich |
+| `WarmWasserzählerNummer` | Notiz | ja | Zählertyp Warmwasser: „Warmwasserzähler Mieter“ (**nicht** vorbelegt, bitte setzen) | `beschreibung` möglich |
+| `Aufgabe` | Aufgabe | – | Aufgabenstatus: Nicht begonnen, In Bearbeitung, Wartet auf jemanden anderen, Zurückgestellt, Erledigt, Aufgabe beendet · Kategorie (Freitext) · Aufgabe erledigt (Zahl) | `beginn`, `faellig` |
+| `Beschwerde` | Aufgabe | – | Beschwerdegrund: Lärm, Ruhestörung, Umfeld, Sonstiges | `beginn`, `faellig` |
+| `Telefonprotokoll` | Aufgabe | – | – | `beginn`, `faellig` |
+| `Kündigung durch Mieter` | Aufgabe | – | Kündigungsstatus (Mieter): Kündigung erhalten, Kündigungsdatum gesetzt (beendet Sollstellung), Rücknahme der Kündigung erhalten (Kündigungsdatum entfernt), Wohnungsabnahme erfolgt | `beginn`, `faellig` |
+| `Kündigung durch Wohnungsunternehmen` | Aufgabe | – | Kündigungsstatus (Freitext) | `beginn`, `faellig` |
+| `Interessenten Unterlagen Mietvertrag` | Aufgabe | – | Unterlagenstatus: angefordert, nicht erforderlich, erbracht | `beginn`, `faellig` |
+| `Termin` | Termin | – | Kategorie (Freitext) | `start`, `ende`, `ort` |
+| `Besichtigungstermin` | Termin | – | – | `start`, `ende`, `ort` |
+
+Hinweistext der Zählernummer-Arten (wird als Beschreibung übernommen): „…nummer auf Mietvertrag und/oder VE
+erfassen. Beachten: bei Zählertausch ist die neue Zählernummer mit Tauschdatum zu erfassen.“
+
+Der Server legt nur die Aktivität an und ändert keine Vertragsdaten. Ein Kündigungsdatum zum Beispiel trägt die
+Sachbearbeitung weiterhin in der Oberfläche ein.
+
+### Rezepte
+
+**Zählernummer erfassen.** Beispielauftrag: „Trag für Frau Muster in der Beispielstraße 3 die Kaltwasserzählernummer
+12345678 ein.“
+
+1. Mietvertrag ermitteln (Abschnitt 3) und mit Adresse und Name bestätigen lassen.
+2. Optional `wodis_list_aktivitaetstypen(mietvertragId)` zur Kontrolle von Art und Merkmal.
+3. Bestätigen lassen: „Kaltwasserzählernummer 12345678 am Mietvertrag … als wichtige Information anlegen?“
+4. Aufruf:
+
+```json
+{ "mietvertragId": "<id>", "aktivitaetstyp": "KaltWasserzählerNummer",
+  "bezeichnung": "Kaltwasserzählernummer Mieter", "text": "12345678", "confirm": true }
+```
+
+Gas und Strom gehen genauso (`GaszählerNummer` / „Gaszählernummer Mieter“, `StromzählerNummer` /
+„Stromzählernummer Mieter“). Bei **Warmwasser** das Merkmal mitgeben:
+`"merkmale": { "Zählertyp Warmwasser": "Warmwasserzähler Mieter" }`.
+
+**Zählertausch.** Eine neue Aktivität derselben Art mit der **neuen** Nummer und dem **Tauschdatum** anlegen, z. B.
+`"text": "87654321\nTausch am 01.12.2026, alter Zähler 12345678"`. Den alten Eintrag nicht löschen; er dokumentiert
+den früheren Zähler. Zählerstände gehören ebenfalls in den Text, wenn der Benutzer sie nennt.
+
+**Wichtige Information (allgemein).** Zum Beispiel „Mieter nur schriftlich kontaktieren“:
+
+```json
+{ "mietvertragId": "<id>", "aktivitaetstyp": "Notiz", "bezeichnung": "Kontakt nur schriftlich",
+  "text": "Mieter wünscht Kontakt ausschließlich schriftlich.", "alsWichtigAnzeigen": true, "confirm": true }
+```
+
+**Normale Notiz (unter „Aktuell“).** Wie oben, ohne `alsWichtigAnzeigen`.
+
+**Aufgabe / Wiedervorlage:**
+
+```json
+{ "mietvertragId": "<id>", "aktivitaetstyp": "Aufgabe", "bezeichnung": "Rauchmelder prüfen lassen",
+  "text": "Termin mit Wartungsfirma abstimmen.", "faellig": "2027-01-15",
+  "merkmale": { "Aufgabenstatus": "Nicht begonnen" }, "confirm": true }
+```
+
+**Beschwerde:** `aktivitaetstyp: "Beschwerde"`, `merkmale: { "Beschwerdegrund": "Lärm" }`, im Text Datum, Uhrzeit,
+Beschwerdeführer und Sachverhalt.
+
+**Telefonnotiz:** `aktivitaetstyp: "Telefonprotokoll"`. Im Text stehen Gesprächspartner, Datum und Inhalt.
+
+**Kündigung durch Mieter erhalten:** `aktivitaetstyp: "Kündigung durch Mieter"`,
+`merkmale: { "Kündigungsstatus (Mieter)": "Kündigung erhalten" }`. Im Text: Eingangsdatum, gewünschtes Vertragsende.
+
+**Termin / Besichtigung:**
+
+```json
+{ "mietvertragId": "<id>", "aktivitaetstyp": "Besichtigungstermin", "bezeichnung": "Wohnungsbesichtigung",
+  "text": "Besichtigung mit Interessent.", "start": "2027-01-10T14:00", "ende": "2027-01-10T14:30",
+  "ort": "Beispielstraße 3, 2. OG links", "confirm": true }
+```
+
+**Fehleintrag entfernen:** `wodis_delete_aktivitaet(aktivitaetId)` zuerst ohne `confirm` (Vorschau), dann mit
+`confirm: true`.
+
+### Typische Fehlermeldungen
+
+| Meldung | Bedeutung / Abhilfe |
+|---|---|
+| `Unbekannte Aktivitätsart "…". Möglich: …` | Namen aus der Liste übernehmen (Groß-/Kleinschreibung egal) |
+| `Pflicht-Merkmal "…" fehlt.` | Merkmal in `merkmale` setzen |
+| `Wert "…" für "…" nicht erlaubt. Möglich: …` | Einen der genannten Werte verwenden |
+| `Die Art "…" hat keine Beschreibung – bitte "text" verwenden.` | `beschreibung` weglassen |
+| `Für einen Termin ist "start" Pflicht` | `start` angeben |
+| `Nicht ausgeführt: Schreiben ist … nicht freigegeben` | Kein Schreibrecht in dieser Datenbank; Benutzer informieren |
+
+Geprüft wird alles, bevor geschrieben wird. Bei diesen Fehlern ist also nichts angelegt.
+
+## 5. Archiv: Dokumente finden, lesen, hochladen, löschen
+
+### Akten und Archive (an Mietverträgen)
+
+Ein Dokument liegt in einem **Archiv** (Dokumentart). Archive sind **Akten** zugeordnet. Live-Liste:
+`wodis_list_archive`.
+
+| Akte | Archive |
+|---|---|
+| Mieterakte | MI-Betriebskostenabrechnung, MI-Mahn/Klagewesen, MI-Mietanpassung, MI-Mietvertrag, MI-Schriftverkehr |
+| Technikakte | MI-Schriftverkehr, TA-Modernisierung, TA-Verkehrssicherungspflichten, TA-lfd. Instandhaltung |
+| Objekt-Akte | OBJ-Foto Haus, OBJ-Schriftverkehr |
+| Vermarktung | V-Energieausweis, V-Foto Haus, V-Fotos Wohnung, V-Grundriss |
+| Bau | Bauvertrag |
+| Geschäftspartner | Kontakt |
+| WIE-Akte | WIE sonstige Dokumente |
+
+Naheliegende Zuordnung (im Zweifel den Benutzer fragen): Mietvertrag und Nachträge → MI-Mietvertrag;
+Betriebskostenabrechnung → MI-Betriebskostenabrechnung; Mahnung, Klage → MI-Mahn/Klagewesen; Mieterhöhung →
+MI-Mietanpassung; Briefe, E-Mails, Übergabeprotokolle und Sonstiges → MI-Schriftverkehr. Ein Dokument in
+MI-Schriftverkehr erscheint in der Mieterakte **und** der Technikakte.
+
+### Dokumente finden: `wodis_list_dokumente(mietvertragId, akte?)`
+
+Liefert je Akte: `id`, `nummer`, `bezeichnung`, `archiv`, `erfasst`, `status`. Ohne `akte` kommen alle Akten mit
+Dokumenten. Ein Dokument kann in mehreren Akten auftauchen (gleiche `id`).
+
+### Inhalt lesen: `wodis_get_dokument_inhalt(dokumentId, …)`
+
+| Parameter | Standard | Bedeutung |
+|---|---|---|
+| `inhalt` | `auto` | `auto`: Text bei PDF/Textdateien, Seitenbilder bei Scans, Bildern und Office-Dateien · `text`: nur Text · `bilder`: Seitenbilder (Bilddateien im Original) · `datei`: nur speichern |
+| `speichern` | `true` | Originaldatei lokal ablegen (`WODIS_DOWNLOAD_DIR`, Standard `~/.wodis-mcp/downloads`). Pfad steht in `gespeichertUnter` |
+| `vonSeite` | 1 | Erste Seite für Text/Bilder |
+| `maxSeiten` | 3 | Seitenbilder pro Aufruf (max. 10). Weitere Seiten mit `vonSeite` |
+| `maxZeichen` | 20000 | Text wird danach gekürzt (`textGekuerzt: true`) |
+
+* Gescannte PDFs haben oft keinen Text. Dann kommen bei `auto` automatisch Seitenbilder, die man ansehen und
+  auswerten kann (z. B. Unterschrift, Zählerstand auf dem Übergabeprotokoll).
+* Die Antwort beginnt mit Metadaten (`nummer`, `bezeichnung`, `archiv`, `akten`, `belegdatum`, `seiten`,
+  `hinweise`). Danach folgen Text und/oder Bilder.
+* Nur abrufen, was für den Auftrag nötig ist. Wenn kein lokales Ablegen gewünscht ist: `speichern: false`.
+
+### Hochladen: `wodis_archiv_upload` (schreibend)
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `mietvertragId` | ja | Mietvertrag |
+| `akte` | ja | z. B. `"Mieterakte"` |
+| `archiv` | ja | z. B. `"MI-Schriftverkehr"` |
+| `bezeichnung` | ja | Dokumenttitel, z. B. `"Wohnungsübergabeprotokoll"` |
+| `belegdatum` | nein | `YYYY-MM-DD`, Standard heute |
+| `dateipfad` | eins von beiden | Pfad auf dem Rechner, auf dem der MCP-Server läuft |
+| `dateiname` + `dateiBase64` | eins von beiden | Datei als base64, z. B. ein Anhang aus dem Chat |
+| `confirm` | ja | nach Bestätigung von Datei, Akte, Archiv und Bezeichnung |
+
+Max. 25 MB. Erlaubt sind PDF, Bilder (jpg, png, tif), Office (doc/x, xls/x), txt, csv, msg und eml. Die Indexwerte
+(Vertrag, Objekt, Mieter …) übernimmt der Server aus der Vorlage, wie die Oberfläche. Antwort:
+`{ hochgeladen: true, dokumentId, akte, archiv, datei, bytes }`. Die Dokumentnummer zeigt danach
+`wodis_list_dokumente`. Dokumente haben eine Aufbewahrungsfrist. Nur echte, vom Benutzer gewollte Dokumente
+hochladen.
+
+### Löschen: `wodis_delete_dokument(dokumentId, confirm?)` (schreibend)
+
+Ohne `confirm` zeigt das Werkzeug nur eine Vorschau: Nummer, Bezeichnung, Archiv, Akten, Belegdatum,
+`aufbewahrungBis` und `loeschrecht`. Gelöscht wird nur mit `confirm: true` und dem Recht zum Löschen. Das Löschen ist
+endgültig, also nur auf ausdrückliche Bitte (z. B. Fehl-Upload).
+
+## 6. Kontakte anlegen
+
+`wodis_check_kontakt_dubletten(name, vorname?)` prüft vorher auf Dubletten. `wodis_create_kontakt(anrede, name,
+vorname?, titel?, confirm)` legt eine natürliche Person an. Bei Dubletten wird nicht angelegt, außer der Benutzer
+bestätigt das ausdrücklich (`trotzDublette: true`). Kontakte löschen kann der Server nicht.
+
+## 7. Was (noch) nicht geht
+
+* Vorhandene Aktivitäten **auflisten oder lesen** (z. B. „Welche Gaszählernummer ist hinterlegt?“). Dafür gibt es noch
+  kein Werkzeug; der Benutzer sieht sie in der Oberfläche unter „Wichtige Informationen“ / „Aktuell“.
+* Aktivitäten oder Dokumente **ändern**. Stattdessen einen neuen Eintrag anlegen oder den alten löschen und neu
+  anlegen, nach Rückfrage.
+* Aktivitäten oder Uploads an Objekten, Einheiten oder Kontakten (nur Mietverträge). Andere Systemtypen als Notiz,
+  Aufgabe und Termin.
+* Vertragsdaten ändern (Miete, Kündigungsdatum, Kaution …), Buchungen, Mahnungen.
+
+Wünscht der Benutzer so etwas, sagen, dass es (noch) nicht geht, statt es auf anderem Weg zu versuchen.
+
+## 8. Updates
+
+`wodis_server_info(checkForUpdates: true)` zeigt neue Versionen. Aktualisieren: im Installationsordner
+`npm run self-update` (oder `wodis_self_update`, falls freigeschaltet, nur nach Rückfrage), danach den MCP-Server neu
+starten. Die Anmeldung bleibt erhalten. Diese Anleitung liegt im
+Repository unter `skills/immo-erp/SKILL.md` und wird mit aktualisiert.

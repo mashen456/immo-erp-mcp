@@ -13,6 +13,7 @@ import {
   type ListQuery,
   type PagedResponse,
 } from './wodis/client.js';
+import { readSkill, skillAbschnitt } from './hilfe.js';
 import { checkForUpdates, commit, repoRoot, selfUpdate, version } from './update.js';
 import {
   createAktivitaet,
@@ -192,6 +193,27 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
         selfUpdateToolEnabled: tm.cfg.allowSelfUpdate,
         ...(check ? checkForUpdates() : { installed: `${version()} (${commit() ?? '?'})` }),
       })),
+  );
+
+  server.registerTool(
+    'wodis_hilfe',
+    {
+      title: 'Wodis: Anleitung für Agenten',
+      description:
+        'Anleitung zu allen Werkzeugen: Regeln, Anmeldung, Weg zum Mietvertrag, alle Aktivitätsarten mit ihren Feldern ' +
+        '(Zählernummern Gas/Strom/Wasser, wichtige Informationen, Notiz, Aufgabe, Beschwerde, Kündigung, Termin) mit Beispielen, ' +
+        'Archiv (Akten, Dokumente lesen/hochladen/löschen) und was (noch) nicht geht. Vor dem ersten Schreibauftrag lesen. ' +
+        'Ohne Parameter die ganze Anleitung, mit abschnitt nur einen Teil, z. B. "Aktivitäten", "Rezepte", "Archiv", "Anmeldung".',
+      inputSchema: { abschnitt: z.string().optional().describe('Überschrift oder Nummer, z. B. "Aktivitäten", "Rezepte", "Archiv", "5"') },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ abschnitt }) => {
+      try {
+        return text(skillAbschnitt(readSkill(), abschnitt));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
   );
 
   if (tm.cfg.allowSelfUpdate) {

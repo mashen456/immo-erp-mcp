@@ -47,6 +47,9 @@ export interface AktivitaetTemplate {
   bearbeitungDurchBenutzer?: { benutzerId: string }[];
   bearbeitungDurchGruppen?: { gruppeId?: string }[];
   wirdBeschreibungUnterstuetzt?: boolean;
+  /** Pre-filled description (HTML) of the type, e.g. the meter-exchange hint of the Zähler types. The UI copies it. */
+  beschreibung?: { text?: string | null } | null;
+  alsWichtigAnzeigen?: boolean;
   beginn?: string | null;
   faellig?: string | null;
   [k: string]: unknown;
@@ -105,6 +108,8 @@ export function describeTemplate(typ: AktivitaetstypCompact, tpl: AktivitaetTemp
     felder:
       typ.systemtyp === 'Termin' ? ['start', 'ende', 'ort'] : typ.systemtyp === 'Aufgabe' ? ['beginn', 'faellig'] : [],
     beschreibungMoeglich: !!tpl.wirdBeschreibungUnterstuetzt,
+    beschreibungVorlage: tpl.wirdBeschreibungUnterstuetzt ? htmlToText(tpl.beschreibung?.text) : undefined,
+    alsWichtigAnzeigen: typ.systemtyp === 'Notiz' ? !!tpl.alsWichtigAnzeigen : undefined,
     merkmale: (tpl.merkmalsauspraegungen ?? []).map((m) => ({
       name: m.merkmalBezeichnung.trim(),
       pflicht: m.isPflichtMerkmal,
@@ -137,8 +142,27 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;',
 /** Plain text -> the UI's HTML (one <p> per line, as captured: "<p>897TEST</p>"). */
 export const toHtml = (text: string) => text.split(/\r?\n/).map((l) => `<p>${escapeHtml(l)}</p>`).join('');
 
-async function createText(c: WodisYuneoClient, text: string): Promise<string> {
-  const r = await c.postCreate<string>('/office/private/formatiertetexte', { text: toHtml(text) });
+/** The UI's HTML -> plain text, for showing template texts to agents. */
+export function htmlToText(html: string | null | undefined): string | undefined {
+  if (!html) return undefined;
+  const t = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return t || undefined;
+}
+
+/** Creates a formatted text. Plain text is converted like the UI; template HTML is passed through unchanged. */
+async function createText(c: WodisYuneoClient, text: string, isHtml = false): Promise<string> {
+  const r = await c.postCreate<string>('/office/private/formatiertetexte', { text: isHtml ? text : toHtml(text) });
   if (!r.data) throw new Error('Text konnte nicht angelegt werden (keine ID).');
   return r.data;
 }
@@ -243,8 +267,14 @@ export async function createAktivitaet(c: WodisYuneoClient, input: CreateAktivit
   }
   // validate everything (Merkmale, dates) BEFORE anything is written
   buildAktivitaetBody(typ, tpl, input, {});
+  // like the UI: without an own description, the type's pre-filled description (e.g. meter-exchange hint) is copied
+  const tplBeschreibung = tpl.wirdBeschreibungUnterstuetzt ? tpl.beschreibung?.text : undefined;
   const textIds = {
-    beschreibung: input.beschreibung ? await createText(c, input.beschreibung) : undefined,
+    beschreibung: input.beschreibung
+      ? await createText(c, input.beschreibung)
+      : tplBeschreibung
+        ? await createText(c, tplBeschreibung, true)
+        : undefined,
     notiz: input.text ? await createText(c, input.text) : undefined,
   };
   const body = buildAktivitaetBody(typ, tpl, input, textIds);
