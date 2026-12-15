@@ -122,8 +122,11 @@ mit Passwort und TOTP aus der Quelle. Das passiert beim Start, bei jeder Abfrage
 }
 ```
 
-Zum Entsperren reicht eines davon: `BW_SESSION`, `WODIS_BITWARDEN_PASSWORD_FILE` (Datei mit Rechten `0600`)
-oder `BW_PASSWORD`. Den Code berechnet der Server aus dem TOTP-Secret erst im Moment des Logins (RFC 6238,
+Zum Entsperren reicht eines davon: eine Datei **`bw-master`** im Ordner `WODIS_MCP_HOME` (Standard
+`~/.wodis-mcp/bw-master`, Rechte `0600`, wird automatisch gefunden), `WODIS_BITWARDEN_PASSWORD_FILE`
+(anderer Pfad), `BW_SESSION` oder `BW_PASSWORD`. Mit der Standarddatei braucht die MCP-Konfiguration keine
+Variable mit „PASSWORD“ im Namen. Manche Clients (z. B. Hermes) fragen solche Variablen sonst bei jedem
+Update erneut ab. Den Code berechnet der Server aus dem TOTP-Secret erst im Moment des Logins (RFC 6238,
 auch `otpauth://`-URIs mit `algorithm`, `digits`, `period`). Bei Vaultwarden mit eigener CA zusätzlich
 `NODE_EXTRA_CA_CERTS=/pfad/zur/ca.crt` setzen.
 
@@ -218,7 +221,7 @@ Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wo
 | `WODIS_WRITE_DATABASES` | – | Kommagetrennte Datenbanken, in denen geschrieben werden darf, z. B. `1234567_FIRMA_EDU`. Leer = Schreiben immer abgelehnt |
 | `WODIS_ALLOW_SELF_UPDATE` | – | `1` schaltet das Tool `wodis_self_update` frei |
 | `WODIS_BITWARDEN_ITEM` | – | ID oder Name eines Bitwarden-/Vaultwarden-Eintrags. Schaltet den automatischen Login ein |
-| `WODIS_BITWARDEN_PASSWORD_FILE` | – | Datei mit dem Master-Passwort für `bw unlock` (Alternativen: `BW_SESSION`, `BW_PASSWORD`) |
+| `WODIS_BITWARDEN_PASSWORD_FILE` | `<WODIS_MCP_HOME>/bw-master`, falls vorhanden | Datei mit dem Master-Passwort für `bw unlock` (Alternativen: `BW_SESSION`, `BW_PASSWORD`) |
 | `WODIS_BITWARDEN_BIN` | `bw` | Pfad zur Bitwarden-CLI |
 | `WODIS_CREDENTIALS_COMMAND` | – | Befehl, der Zugangsdaten als JSON oder `KEY=VALUE` ausgibt. Schaltet den automatischen Login ein |
 | `WODIS_OTP_COMMAND` | – | Befehl, der den aktuellen TOTP-Code ausgibt |

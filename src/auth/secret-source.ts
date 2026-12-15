@@ -184,7 +184,9 @@ async function bitwardenCredentials(cfg: AppConfig): Promise<Credentials> {
         ? ['unlock', '--raw', '--passwordenv', 'BW_PASSWORD']
         : undefined;
     if (!unlockArgs) {
-      throw new SecretSourceError('Bitwarden ist gesperrt: BW_SESSION, WODIS_BITWARDEN_PASSWORD_FILE oder BW_PASSWORD setzen.');
+      throw new SecretSourceError(
+        `Bitwarden ist gesperrt: Master-Passwort in ${cfg.home}/bw-master ablegen (Rechte 0600) oder BW_SESSION, WODIS_BITWARDEN_PASSWORD_FILE bzw. BW_PASSWORD setzen.`,
+      );
     }
     env.BW_SESSION = (await runFile(bin, unlockArgs, env, t)).trim();
   }

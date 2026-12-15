@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -49,7 +49,10 @@ export interface AppConfig {
   bitwardenItem?: string;
   /** `bw` binary (default "bw" from PATH). */
   bitwardenBin: string;
-  /** File with the Bitwarden master password for a non-interactive `bw unlock` (alternative: BW_SESSION / BW_PASSWORD). */
+  /**
+   * File with the Bitwarden master password for a non-interactive `bw unlock` (alternative: BW_SESSION / BW_PASSWORD).
+   * Default: <home>/bw-master if it exists, so no password-like variable is needed in the MCP config.
+   */
   bitwardenPasswordFile?: string;
   /** Any command that prints credentials as JSON or KEY=VALUE lines. */
   credentialsCommand?: string;
@@ -103,7 +106,8 @@ export function loadConfig(): AppConfig {
       .filter(Boolean),
     bitwardenItem: env('WODIS_BITWARDEN_ITEM'),
     bitwardenBin: env('WODIS_BITWARDEN_BIN') ?? 'bw',
-    bitwardenPasswordFile: env('WODIS_BITWARDEN_PASSWORD_FILE'),
+    bitwardenPasswordFile:
+      env('WODIS_BITWARDEN_PASSWORD_FILE') ?? (existsSync(join(home, 'bw-master')) ? join(home, 'bw-master') : undefined),
     credentialsCommand: env('WODIS_CREDENTIALS_COMMAND'),
     otpCommand: env('WODIS_OTP_COMMAND'),
     secretTimeoutMs: Number(env('WODIS_SECRET_TIMEOUT_SECONDS') ?? 30) * 1000,

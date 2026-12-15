@@ -3,6 +3,13 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.5.2
+
+* Neu: Das Bitwarden-Master-Passwort wird standardmäßig in `<WODIS_MCP_HOME>/bw-master` gesucht
+  (z. B. `~/.wodis-mcp/bw-master`). `WODIS_BITWARDEN_PASSWORD_FILE` ist damit optional, und die
+  MCP-Konfiguration enthält keine Variable mit „PASSWORD“ im Namen mehr. Clients wie Hermes fragen sie
+  deshalb nicht mehr bei jedem Update ab.
+
 ## 0.5.1
 
 * Behoben: Wurde ein wodis-mcp-Prozess hart beendet (`SIGKILL`), während er die Sitzung sperrte,
