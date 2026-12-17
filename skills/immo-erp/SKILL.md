@@ -3,10 +3,12 @@ name: immo-erp
 description: >-
   Arbeiten mit der Immobilienverwaltung "immo-erp" über den MCP-Server immo-erp-mcp (Tools mit Präfix wodis_).
   Lesen: Objekte, Einheiten, Mietverträge, Mieter/Kontakte, Mietkonto, Archivdokumente (Text und Seitenbilder),
-  vorhandene Aktivitäten und wichtige Informationen (z. B. hinterlegte Zählernummern).
+  vorhandene Aktivitäten und wichtige Informationen (z. B. hinterlegte Zählernummern), wiederkehrende Zahlungen
+  (Grundsteuer, Versorger, Versicherungen je Wirtschaftseinheit).
   Schreiben (nur mit Freigabe): Zählernummern (Mieter: Gas, Strom, Kalt-/Warmwasser; Haus: Hauptzähler,
   Allgemeinstrom), wichtige Informationen, Notizen, Aufgaben, Beschwerden, Kündigungen, Termine an Mietverträgen,
   Einheiten, Objekten (Häusern) oder Wirtschaftseinheiten anlegen; Dokumente in die Mieterakte hochladen;
+  SEPA-Mandat (Einzugsermächtigung) zu einer wiederkehrenden Zahlung erstellen;
   versehentliche Einträge löschen. Verwenden, wenn ein Benutzer etwas zu Mietern, Wohnungen, Mietverträgen,
   Zählernummern, Mietkonto/Rückständen oder Dokumenten der Mieterakte wissen oder eintragen möchte.
 ---
@@ -359,17 +361,75 @@ endgültig, also nur auf ausdrückliche Bitte (z. B. Fehl-Upload).
 vorname?, titel?, confirm)` legt eine natürliche Person an. Bei Dubletten wird nicht angelegt, außer der Benutzer
 bestätigt das ausdrücklich (`trotzDublette: true`). Kontakte löschen kann der Server nicht.
 
-## 7. Was (noch) nicht geht
+## 7. Wiederkehrende Zahlungen und SEPA-Mandat
+
+Wiederkehrende Zahlungen sind die laufenden Zahlungen der Hausverwaltung an Kreditoren, z. B. Grundsteuer an die
+Stadt, Strom/Gas/Wasser an Versorger, Versicherungen. Jede hat Nummer, Bezeichnung, Status, Mandant, Sachkonto und
+Personenkonto (Kreditor).
+
+### Suchen: `wodis_search_wiederkehrende_zahlungen`
+
+| Feld | Bedeutung |
+|---|---|
+| `text` | Teil der Bezeichnung, z. B. `"Grundsteuer"` oder der Name des Kreditors |
+| `wirtschaftseinheitNummer` | WE-Nummer, z. B. `10120` |
+| `status` | `Aktiv`, `DeaktivNeuanlage`, `DeaktivSchlussrechnung` (exakt so) |
+| `top`, `skip` | Blättern (Standard 20 Treffer) |
+
+* Die WE steht **nur im Text der Bezeichnung** („10120 - Grundsteuer - Stadt …“). Das Feld für die WE-Nummer ist in
+  der Liste leer. `wirtschaftseinheitNummer` findet deshalb alle Zahlungen, deren Bezeichnung die Nummer als ganze
+  Zahl nennt. Das trifft auch Sammelzahlungen für mehrere WE („10121, 10120, 10122 - …“).
+* `text` und `wirtschaftseinheitNummer` lassen sich kombinieren, z. B. WE 10120 und „Grundsteuer“.
+* Die Mandantennummer ist nicht die WE-Nummer. Der Mandant steht im Treffer (`mandant`, z. B. „1010 …“).
+
+### Details: `wodis_get_wiederkehrende_zahlung(id)`
+
+Liefert zusätzlich Kundennummer beim Kreditor, Umsatzsteuer, Buchungstext, SEPA-Angaben (`glaeubigerId`,
+`mandatsreferenz`, `unterschriftOrt`, `unterschriftDatum`), die Kontierung (Wirtschaftseinheit, ggf. Objekt/Einheit),
+`letzteZahlungBetrag` und `letzteZahlungDatum` sowie die `bankzuordnung` (virtuelle IBAN, IBAN, End-to-End-ID).
+`betrag`, `intervall` und `ausfuehrungAm` sind oft leer: Dann zieht der Gläubiger ein, und nur die letzte Zahlung
+zeigt die Höhe.
+
+### SEPA-Mandat erstellen: `wodis_create_zahlung_schriftverkehr` (schreibend)
+
+Entspricht „Schriftverkehr erstellen“ an der wiederkehrenden Zahlung. Der Lauf erzeugt das Mandat
+(Einzugsermächtigung) als Word- und PDF-Datei und legt es laut Vorlage im Archiv ab.
+
+1. Zahlung suchen und mit Nummer, Bezeichnung und Mandant bestätigen lassen.
+2. Aufruf **ohne** `confirm`: zeigt Zahlung, gewählte Vorlage und Archiv. Die Vorlage wird nach dem Mandanten der
+   Zahlung gewählt (ihr Name beginnt mit der Mandantennummer, z. B. „1010 … Wiederkehrende Zahlungen“). Gibt es
+   keine oder mehrere, nennt die Fehlermeldung alle Vorlagen; dann `vorlage` (Nummer oder Name) angeben.
+3. Nach Bestätigung mit `confirm: true`. Der Server wartet bis zu 90 Sekunden auf das Ergebnis.
+
+```json
+{ "zahlungId": "<id>", "confirm": true }
+```
+
+Antwort: `prozessId`, `prozessNummer`, `schritte` (Datendateierstellung, Erstellung, PdfKonvertierung, Archivierung
+mit `ok` / `fehlgeschlagen` / `in Bearbeitung`), `archiviert` und `dateien` mit `gespeichertUnter` (lokaler Pfad der
+PDF).
+
+* `rueckmeldung: "Fehlerhaft"` heißt nicht, dass kein Dokument entstand. Immer die `schritte` lesen: Ist nur
+  „Archivierung“ fehlgeschlagen, ist die PDF fertig und gespeichert, liegt aber **nicht im Archiv**. Das dem
+  Benutzer so sagen.
+* **Nie zweimal starten.** Bei `fertig: false` mit `wodis_get_schriftverkehr(prozessId, warteSekunden)` nachfragen.
+  Jeder Start erzeugt einen neuen Lauf und ein neues Dokument.
+* `wodis_get_schriftverkehr(prozessId)` (lesend) holt Status und Dateien eines früheren Laufs noch einmal,
+  `formate: ["pdf", "docx"]` speichert auch die Word-Datei.
+* Das Mandat wird nur erstellt. Versenden, Unterschreiben und das Aktivieren der Zahlung macht der Benutzer.
+
+## 8. Was (noch) nicht geht
 
 * Aktivitäten oder Dokumente **ändern**. Stattdessen einen neuen Eintrag anlegen oder den alten löschen und neu
   anlegen, nach Rückfrage.
 * Aktivitäten an Kontakten; Archiv-Uploads an anderen Trägern als Mietverträgen. Andere Systemtypen als Notiz,
   Aufgabe und Termin.
 * Vertragsdaten ändern (Miete, Kündigungsdatum, Kaution …), Buchungen, Mahnungen.
+* Wiederkehrende Zahlungen anlegen, ändern oder aktivieren; Zahlungsläufe und Zahlungsstapel.
 
 Wünscht der Benutzer so etwas, sagen, dass es (noch) nicht geht, statt es auf anderem Weg zu versuchen.
 
-## 8. Updates
+## 9. Updates
 
 `wodis_server_info(checkForUpdates: true)` zeigt neue Versionen. Aktualisieren: im Installationsordner
 `npm run self-update` (oder `wodis_self_update`, falls freigeschaltet, nur nach Rückfrage), danach den MCP-Server neu

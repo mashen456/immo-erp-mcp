@@ -3,6 +3,23 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.10.0
+
+* Neu (lesend): `wodis_search_wiederkehrende_zahlungen` und `wodis_get_wiederkehrende_zahlung`. Wiederkehrende
+  Zahlungen (Grundsteuer, Versorger, Versicherungen …) nach Text, WE-Nummer und Status suchen; Details mit Konten,
+  SEPA-Angaben, Kontierung, letzter Zahlung und Bankzuordnung.
+* Neu (schreibend, nur mit Freigabe): `wodis_create_zahlung_schriftverkehr` erstellt das SEPA-Mandat
+  (Einzugsermächtigung) zu einer wiederkehrenden Zahlung wie „Schriftverkehr erstellen“ in der Oberfläche. Ohne
+  `confirm` nur Vorschau. Die Vorlage wird passend zum Mandanten gewählt. Das Ergebnis nennt jeden Schritt einzeln
+  und speichert die PDF lokal.
+* Neu (lesend): `wodis_get_schriftverkehr` holt Status und Dateien eines Schriftverkehr-Laufs.
+* Geprüft: Erstell-Anfrage Feld für Feld gegen die Aufzeichnung (28 von 28). Suche, Details, Vorlagenwahl, Status und
+  PDF-Download live, lesend. Das Erstellen über den Server einmal live: Lauf gestartet, Ergebnis abgewartet, PDF
+  gespeichert.
+* Die gespeicherte Datei heißt nach dem Eintrag in der Dateiliste des Laufs. Der Name aus dem Download war bei
+  Umlauten kodiert und ohne Endung.
+* Anleitung: neuer Abschnitt „Wiederkehrende Zahlungen und SEPA-Mandat“.
+
 ## 0.9.1
 
 * Anleitung, README und Server-Anweisungen: neuer Abschnitt „Wirtschaftseinheit oder Objekt?“. Eine WE kann mehrere

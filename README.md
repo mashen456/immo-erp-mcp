@@ -237,6 +237,10 @@ gebraucht.
 | `wodis_list_dokumente` | Archivdokumente eines Mietvertrags je Akte (Nummer, Bezeichnung, Archiv, Erfassungsdatum, ID) |
 | `wodis_get_dokument_inhalt` | Archivdokument abrufen: Originaldatei lokal speichern, Text (PDF, Textdateien) oder Seitenbilder (Scans, Bilder, Office) zurückgeben |
 | `wodis_delete_dokument` | **Schreibend**, nur mit Freigabe: ein Archivdokument per ID löschen (ohne `confirm` nur Vorschau) |
+| `wodis_search_wiederkehrende_zahlungen` | Wiederkehrende Zahlungen (Grundsteuer, Versorger, Versicherungen …) nach Text, WE-Nummer und Status suchen |
+| `wodis_get_wiederkehrende_zahlung` | Details einer wiederkehrenden Zahlung: Konten, SEPA-Angaben, Kontierung, letzte Zahlung, Bankzuordnung |
+| `wodis_create_zahlung_schriftverkehr` | **Schreibend**, nur mit Freigabe: SEPA-Mandat/Schriftverkehr zu einer wiederkehrenden Zahlung erstellen (ohne `confirm` nur Vorschau) |
+| `wodis_get_schriftverkehr` | Ergebnis eines Schriftverkehr-Laufs: Schritte, Dateien, PDF lokal speichern |
 
 Typischer Ablauf: `wodis_search_objekte(strasse)` → `wodis_get_objekt` → `wodis_get_einheit` →
 `wodis_get_mietvertrag` → `wodis_get_kontakt`, für Zahlungen und Rückstände `wodis_get_mietkonto`.
@@ -387,6 +391,30 @@ folgt `DELETE /archivierung/private/dokumente/{id}`, so wie die Oberfläche es s
 Alle Schreibwerkzeuge prüfen zuerst `WODIS_ALLOW_WRITE`/`WODIS_WRITE_DATABASES` und wiederholen schreibende Anfragen
 bei Serverfehlern nie automatisch. Aktivitäten gibt es auf allen vier Ebenen (Mietvertrag, Einheit, Objekt,
 Wirtschaftseinheit). Archiv-Upload und Dokumente sind bisher nur für **Mietverträge** aufgezeichnet und freigegeben.
+
+### Wiederkehrende Zahlungen und SEPA-Mandat
+
+`wodis_search_wiederkehrende_zahlungen` und `wodis_get_wiederkehrende_zahlung` lesen
+`GET /integriertebankenschnittstelle/private/wiederkehrendezahlungen` (Suche wie das Suchfeld der Oberfläche:
+`substringof(toupper(bezeichnung), …)`, dazu `status eq '…'`, Blättern mit `$skip`) und
+`…/wiederkehrendezahlungen-finanzbuchhaltung/{id}` plus die Bankzuordnung
+(`…/zahlungsverkehrtraegerzuordnungen/{id}`). Die WE-Nummer ist kein Feld der Liste, sie steht nur im Text der
+Bezeichnung. Die Suche nach `wirtschaftseinheitNummer` behält deshalb nur Treffer, die die Nummer als ganze Zahl
+nennen.
+
+`wodis_create_zahlung_schriftverkehr` bildet „Schriftverkehr erstellen“ nach: Fenster-ID aus
+`transaktionen/INBA-ZAHLUNGSVORGANGFINANZBUCHHALTUNG` (dort wird auch das Recht `…WiederkehrendeZahlung.Schriftverkehr`
+geprüft), Kategorie und Vorlagen aus `/office/private/vorlagen…`, Einstellungen der Vorlage (Archiv, Verarbeitung),
+dann `POST …/wiederkehrendezahlungen-schriftverkehre` (Antwort 202 mit Prozess-ID). Die Vorlage wird über die
+Mandantennummer am Anfang ihres Namens gewählt. Der Lauf dauert etwa 30 Sekunden. Das Ergebnis kommt aus
+`GET /office/private/schriftverkehr/{prozessId}` (Schritte Datendateierstellung, Erstellung, PdfKonvertierung,
+Archivierung) und `GET /querschnitt/private/prozesse/{id}/prozessdateien`, die Datei über
+`…/schriftverkehr-dokumente/{dateiId}/downloadlink` und `…/schriftverkehr-dokumente-direktdownload/{url}`.
+
+Stand der Prüfung: Die Erstell-Anfrage stimmt Feld für Feld mit der Aufzeichnung überein (28 von 28). Suche, Details,
+Vorlagenwahl, Status und PDF-Download sind live geprüft, lesend an einem in der Oberfläche gestarteten Lauf. Das
+Erstellen über den Server ist einmal live ausgeführt: Lauf gestartet, Ergebnis abgewartet, PDF gespeichert. Ein Lauf kann als „Fehlerhaft“ enden, obwohl das
+Dokument entstand, wenn nur die Archivierung scheitert; das Ergebnis nennt deshalb jeden Schritt einzeln.
 
 ## Sicherheit
 

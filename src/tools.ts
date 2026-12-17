@@ -29,6 +29,13 @@ import {
   type Prioritaet,
 } from './wodis/aktivitaeten.js';
 import { getDokumentInhalt } from './wodis/archiv-inhalt.js';
+import {
+  getSchriftverkehrErgebnis,
+  getWiederkehrendeZahlung,
+  planeSchriftverkehr,
+  searchWiederkehrendeZahlungen,
+  starteSchriftverkehr,
+} from './wodis/zahlungen.js';
 import { archivUpload, darfLoeschen, deleteDokument, getDokument, listAktenMitArchiven, listDokumente } from './wodis/archiv.js';
 
 type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
@@ -778,6 +785,78 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
     },
   );
 
+  // ---- Wiederkehrende Zahlungen (read) ---------------------------------------------------------
+
+  server.registerTool(
+    'wodis_search_wiederkehrende_zahlungen',
+    {
+      title: 'Wodis: Wiederkehrende Zahlungen suchen',
+      description:
+        'Sucht wiederkehrende Zahlungen (Verträge > Wiederkehrende Zahlungen, z. B. Grundsteuer, Strom, Versicherung je Wirtschaftseinheit). ' +
+        'text sucht in der Bezeichnung (z. B. "Grundsteuer", "Stadtwerke"). wirtschaftseinheitNummer findet Zahlungen, deren Bezeichnung die WE-Nummer ' +
+        'als ganze Zahl nennt (die WE steht nur im Text, auch bei Sammelzahlungen). status z. B. "Aktiv". Liefert ID, Nummer, Bezeichnung, Status, Mandant, ' +
+        'Sachkonto, Personenkonto. Nur lesend.',
+      inputSchema: {
+        text: z.string().min(2).optional().describe('Teil der Bezeichnung'),
+        wirtschaftseinheitNummer: z.number().int().optional().describe('WE-Nummer, z. B. 10120'),
+        status: z.string().optional().describe('z. B. "Aktiv", "DeaktivNeuanlage", "DeaktivSchlussrechnung"'),
+        top: z.number().int().min(1).max(50).optional().describe('Anzahl Treffer (1–50, Standard 20)'),
+        skip: z.number().int().min(0).optional().describe('Offset zum Weiterblättern'),
+      },
+      annotations: READ,
+    },
+    async (a) =>
+      run(() =>
+        searchWiederkehrendeZahlungen(client, {
+          text: a.text,
+          wirtschaftseinheitNummer: a.wirtschaftseinheitNummer,
+          status: a.status,
+          top: a.top ?? 20,
+          skip: a.skip ?? 0,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'wodis_get_wiederkehrende_zahlung',
+    {
+      title: 'Wodis: Wiederkehrende Zahlung (Details)',
+      description:
+        'Details einer wiederkehrenden Zahlung (ID aus wodis_search_wiederkehrende_zahlungen): Kundennummer, Sachkonto, Kreditor, Umsatzsteuer, ' +
+        'Buchungstext, SEPA-Mandat (Gläubiger-ID, Mandatsreferenz, Unterschrift), Kontierung (WE/Objekt), letzte Zahlung (Betrag, Datum) und ' +
+        'Bankzuordnung (virtuelle IBAN, IBAN). Nur lesend.',
+      inputSchema: { id: z.string().describe('ID (GUID) der wiederkehrenden Zahlung') },
+      annotations: READ,
+    },
+    async ({ id }) => run(() => getWiederkehrendeZahlung(client, id)),
+  );
+
+  server.registerTool(
+    'wodis_get_schriftverkehr',
+    {
+      title: 'Wodis: Ergebnis eines Schriftverkehr-Laufs',
+      description:
+        'Status und Dateien eines Schriftverkehr-Laufs (Prozess-ID aus wodis_create_zahlung_schriftverkehr): Schritte (Erstellung, PDF, Archivierung), ' +
+        'erzeugte Dateien; speichert die PDF lokal und nennt den Pfad. Nur lesend.',
+      inputSchema: {
+        prozessId: z.string(),
+        speichern: z.boolean().optional().describe('Dateien lokal speichern (Standard true)'),
+        formate: z.array(z.enum(['pdf', 'docx'])).optional().describe('Welche Formate speichern (Standard ["pdf"])'),
+        warteSekunden: z.number().int().min(0).max(120).optional().describe('Auf das Ende des Laufs warten (Standard 0)'),
+      },
+      annotations: READ,
+    },
+    async (a) =>
+      run(() =>
+        getSchriftverkehrErgebnis(client, a.prozessId, {
+          warteMs: (a.warteSekunden ?? 0) * 1000,
+          speichern: a.speichern ?? true,
+          formate: a.formate ?? ['pdf'],
+          downloadDir: tm.cfg.downloadDir,
+        }),
+      ),
+  );
+
   // ---- Aktivitäten & Archiv (write, guarded) ------------------------------------------------
 
   if (tm.cfg.allowWrite) {
@@ -927,6 +1006,43 @@ export function registerTools(server: McpServer, tm: TokenManager, loginPage: Lo
           if (!confirm) return { geloescht: false, vorschau: info, hinweis: 'Zum Löschen mit confirm=true erneut aufrufen (nach Rückfrage beim Benutzer). Löschen ist endgültig.' };
           await deleteDokument(client, dokumentId);
           return { geloescht: true, ...info };
+        }),
+    );
+  }
+
+  if (tm.cfg.allowWrite) {
+    server.registerTool(
+      'wodis_create_zahlung_schriftverkehr',
+      {
+        title: 'Wodis: SEPA-Mandat/Schriftverkehr zu wiederkehrender Zahlung erstellen (schreibend)',
+        description:
+          'Erstellt den Schriftverkehr zu EINER wiederkehrenden Zahlung, z. B. das SEPA-Lastschriftmandat (Einzugsermächtigung) für Grundsteuer oder ' +
+          'Versorger – wie „Schriftverkehr erstellen“ in der Oberfläche. STARTET einen Lauf, der ein Dokument erzeugt und laut Vorlage archiviert. ' +
+          'Ohne confirm nur Vorschau (Zahlung, gewählte Vorlage, Archiv). Die Vorlage wird passend zum Mandanten der Zahlung gewählt (Name beginnt mit ' +
+          'der Mandantennummer); sonst vorlage (Nummer oder Name) angeben. Mit confirm=true wird erstellt, auf das Ergebnis gewartet und die PDF lokal ' +
+          'gespeichert. Nie zweimal starten: bei „nicht fertig“ mit wodis_get_schriftverkehr nachfragen.',
+        inputSchema: {
+          zahlungId: z.string().describe('ID der wiederkehrenden Zahlung aus wodis_search_wiederkehrende_zahlungen'),
+          vorlage: z.string().optional().describe('Vorlagennummer oder -name, falls nicht die Vorlage des Mandanten'),
+          confirm: z.boolean().optional().describe('true = wirklich erstellen (nach Rückfrage beim Benutzer); ohne: nur Vorschau'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      async ({ zahlungId, vorlage, confirm }) =>
+        run(async () => {
+          const blocked = await writeBlocked();
+          if (blocked) return blocked;
+          const plan = await planeSchriftverkehr(client, zahlungId, vorlage);
+          const vorschau = { zahlung: plan.zahlung, vorlage: plan.vorlage, archivierung: plan.archivierung };
+          if (!confirm) return { erstellt: false, vorschau, hinweis: 'Zum Erstellen mit confirm=true erneut aufrufen (nach Rückfrage beim Benutzer).' };
+          const prozessId = await starteSchriftverkehr(client, plan.body);
+          const ergebnis = await getSchriftverkehrErgebnis(client, prozessId, {
+            warteMs: 90_000,
+            speichern: true,
+            formate: ['pdf'],
+            downloadDir: tm.cfg.downloadDir,
+          });
+          return { erstellt: true, ...vorschau, ...ergebnis };
         }),
     );
   }
