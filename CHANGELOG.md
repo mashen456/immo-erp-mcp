@@ -3,6 +3,12 @@
 Neue Einträge oben. Nach jedem Update den MCP-Server neu starten. Die Login-Sitzung bleibt erhalten,
 sofern ein Eintrag nichts anderes sagt.
 
+## 0.10.1
+
+* Anleitung und README: Woher die Angaben im SEPA-Mandat kommen und was bei leeren Stammdaten im Dokument steht
+  („01.01.0001“, leerer Rhythmus, leerer Buchungsbetrag), Stand der Archivierung, Rezept für mehrere Mandate aus
+  einer Liste. Kein geänderter Code.
+
 ## 0.10.0
 
 * Neu (lesend): `wodis_search_wiederkehrende_zahlungen` und `wodis_get_wiederkehrende_zahlung`. Wiederkehrende

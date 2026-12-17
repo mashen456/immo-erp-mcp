@@ -413,8 +413,15 @@ Archivierung) und `GET /querschnitt/private/prozesse/{id}/prozessdateien`, die D
 
 Stand der Prüfung: Die Erstell-Anfrage stimmt Feld für Feld mit der Aufzeichnung überein (28 von 28). Suche, Details,
 Vorlagenwahl, Status und PDF-Download sind live geprüft, lesend an einem in der Oberfläche gestarteten Lauf. Das
-Erstellen über den Server ist einmal live ausgeführt: Lauf gestartet, Ergebnis abgewartet, PDF gespeichert. Ein Lauf kann als „Fehlerhaft“ enden, obwohl das
+Erstellen über den Server ist elfmal live ausgeführt (zwei Mandanten, zwei Vorlagen): Lauf gestartet, Ergebnis
+abgewartet, PDF gespeichert. Ein Lauf kann als „Fehlerhaft“ enden, obwohl das
 Dokument entstand, wenn nur die Archivierung scheitert; das Ergebnis nennt deshalb jeden Schritt einzeln.
+
+Die Buchungsdaten im Mandat kommen aus den Stammdaten der Zahlung: Ohne `ausfuehrungAm` steht als Termin
+„01.01.0001“ da, ohne `intervall` bleibt der Rhythmus leer. Der Buchungsbetrag blieb in allen geprüften Mandaten
+leer, auch bei gepflegtem `betrag` (Sache der Serienbriefvorlage). Die Archivierung scheiterte bei allen Läufen, auch
+bei denen aus der Oberfläche; die PDF hängt dann nur am Lauf und liegt lokal. PDFs fügt der Server nicht zusammen.
+Der Dateiname kommt aus der Dateiliste des Laufs, weil der Name im Download bei Umlauten kodiert ist.
 
 ## Sicherheit
 

@@ -387,8 +387,8 @@ Personenkonto (Kreditor).
 Liefert zusätzlich Kundennummer beim Kreditor, Umsatzsteuer, Buchungstext, SEPA-Angaben (`glaeubigerId`,
 `mandatsreferenz`, `unterschriftOrt`, `unterschriftDatum`), die Kontierung (Wirtschaftseinheit, ggf. Objekt/Einheit),
 `letzteZahlungBetrag` und `letzteZahlungDatum` sowie die `bankzuordnung` (virtuelle IBAN, IBAN, End-to-End-ID).
-`betrag`, `intervall` und `ausfuehrungAm` sind oft leer: Dann zieht der Gläubiger ein, und nur die letzte Zahlung
-zeigt die Höhe.
+`betrag`, `intervall` und `ausfuehrungAm` sind oft leer (in einer Stichprobe bei etwa vier von fünf Zahlungen): Dann
+zieht der Gläubiger ein, und nur die letzte Zahlung zeigt die Höhe.
 
 ### SEPA-Mandat erstellen: `wodis_create_zahlung_schriftverkehr` (schreibend)
 
@@ -417,6 +417,37 @@ PDF).
 * `wodis_get_schriftverkehr(prozessId)` (lesend) holt Status und Dateien eines früheren Laufs noch einmal,
   `formate: ["pdf", "docx"]` speichert auch die Word-Datei.
 * Das Mandat wird nur erstellt. Versenden, Unterschreiben und das Aktivieren der Zahlung macht der Benutzer.
+
+**Was im Mandat steht, kommt aus den Stammdaten der Zahlung.** Vor dem Erstellen die Details ansehen und dem
+Benutzer sagen, was leer bleiben wird:
+
+| Im Mandat | Feld der Zahlung | Wenn leer |
+|---|---|---|
+| Termin der ersten Abbuchung | `ausfuehrungAm` | es steht „01.01.0001“ da |
+| Rhythmus der Abbuchung | `intervall` (z. B. `Monat` → „Monatlich“) | leer |
+| Verwendungszweck | `buchungstext` | leer |
+| Kundennummer | `kundenNummer` | leer |
+| Gläubiger-ID | `glaeubigerId` | leer |
+| IBAN | virtuelle IBAN aus `bankzuordnung` | leer |
+
+* **Buchungsbetrag** blieb in allen geprüften Mandaten leer, auch bei einer Zahlung mit gepflegtem `betrag`. Das
+  liegt an der Serienbriefvorlage, nicht am Aufruf. Nicht versprechen, dass der Betrag erscheint.
+* Fehlende Angaben lassen sich nicht beim Erstellen mitgeben. Der Benutzer pflegt sie an der Zahlung in der
+  Oberfläche und lässt das Mandat danach neu erstellen.
+* **Archivierung:** In unserem Mandanten scheitert der Schritt „Archivierung“ derzeit bei allen Läufen, auch bei
+  denen aus der Oberfläche. Damit rechnen: Das Mandat hängt dann nur am Lauf und liegt als PDF lokal. Soll es in
+  eine Akte, lädt man es von Hand oder mit `wodis_archiv_upload` hoch (nur wenn der Benutzer das möchte).
+
+**Mehrere Mandate (z. B. aus einer Liste mit Kassenzeichen):**
+
+1. Je Zeile die Zahlung suchen (WE-Nummer plus Text wie „Grundsteuer“) und über die `kundenNummer` in den Details
+   mit dem Kassenzeichen der Liste abgleichen. Eine WE hat oft mehrere Zahlungen an denselben Empfänger; nur
+   eindeutige Treffer nehmen, den Rest dem Benutzer zeigen.
+2. Die Auswahl als Tabelle (WE, Nummer, Empfänger, Kundennummer) bestätigen lassen.
+3. Nacheinander erstellen, **ein Aufruf je Zahlung**, jeweils das Ergebnis abwarten. Schon erstellte Mandate nicht
+   noch einmal starten, auch nicht „zur Sicherheit“.
+4. Der Server fügt PDFs nicht zusammen. Wünscht der Benutzer eine Sammeldatei, die gespeicherten PDFs
+   (`gespeichertUnter`) mit eigenen Mitteln verbinden. Jedes Mandat hat eine leere zweite Seite aus der Vorlage.
 
 ## 8. Was (noch) nicht geht
 
